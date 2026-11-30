@@ -805,7 +805,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | Module | Trạng thái | Branch / bằng chứng |
 | --- | --- | --- |
 | M00 Audit repository | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m00-audit`, commit `9f36ee908038cb1083e89283bc2fe8500666e058`. [PR #50](https://github.com/SyxThan/GoBookNow/pull/50) đã merge vào `feat/sepay-bank-qr` tại `b3e50b20789351bff3da15a11434cd038849d705`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353303714), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353303759)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353783394), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353783410)). |
-| M01 Domain và additive migration | [ ] | Sau cổng M00, gồm kiểm thử nâng cấp với dữ liệu Hosted Checkout cũ. |
+| M01 Domain và additive migration | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m01-domain-migration`, từ `19128b8d4ccf3ff025adf6cfd25764ab5100c21c`. Commit và PR chờ kiểm thử. |
 | M02 Backend Bank QR và PaymentAttempt | [ ] | Sau M01 và xác nhận loại tài khoản/QR. |
 | M03 Bank Transaction Webhook | [ ] | Sau M01 và xác nhận auth, ACK và fixture sandbox của cấu hình thực tế. |
 | M04 Matching và confirmation | [ ] | Sau M02/M03, kiểm thử cạnh tranh với hold, expiration và Hosted Checkout. |
@@ -838,3 +838,19 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | 2026-11-30 | Codex | Đọc tài liệu gốc, tạo worktree riêng, xác minh baseline qua A–E, ghi rủi ro và cổng nghiệp vụ. |
 | 2026-11-30 | Người dùng | Chốt một tài khoản chính TPBank cho GoBookNow, HMAC-SHA256 trong Test Mode và Refund thủ công có audit. |
 | 2026-11-30 | Codex | Đóng M00 sau PR #50 và CI tích hợp. Ghi các yêu cầu từ Architecture/Security/QA review trong audit. |
+| 2026-11-30 | Codex | Bắt đầu M01 với migration additive và test upgrade trên attempt Hosted Checkout đã tồn tại. |
+
+### Kế hoạch kỹ thuật M01
+
+- Sửa `apps/backend/prisma/schema.prisma`, thêm một migration `20261130000000_sepay_bank_qr` và một bài kiểm thử upgrade PostgreSQL cô lập. Giữ migration lịch sử và giữ khóa giao dịch Gateway hiện có.
+- Thêm `PaymentAttempt.method` có mặc định `HOSTED_CHECKOUT` trong DB, áp dụng cho hàng cũ và writer cũ. Bank QR dùng các trường amount/currency/reference/expiresAt hiện có và snapshot bank code, số tài khoản, tên tài khoản. DB kiểm tra snapshot và hạn bắt buộc cho Bank QR. Chỉ có cấu hình và snapshot cần thiết đi vào dữ liệu, không lưu mã bí mật. Với tài khoản chính, transfer content dùng merchant reference riêng của attempt.
+- Thêm ledger Bank với định danh `(provider, providerTransactionId)` độc lập Gateway, amount VND, hướng, tài khoản, mã tham chiếu ngân hàng, mã thanh toán và nội dung đã lọc, thời gian giao dịch/nhận/xử lý, trạng thái và liên kết attempt tùy chọn. Hệ thống cho phép nhiều giao dịch đến từ một attempt để đối soát, nhưng một Payment chỉ có thể được một giao dịch Bank ghi nhận đã áp dụng. Tạo index cho dashboard và đối chiếu theo tài khoản, thời gian.
+- [Contract Bank QR](SEPAY_BANK_QR_API.md) ghi rõ DTO, đơn vị, trường và validation theo module. M01 chuẩn bị schema và contract. Route, runtime DTO, method isolation và adapter được thêm ở entry point đang dùng trong M02/M03.
+- Rủi ro chính gồm backfill nhầm method, ID trùng giữa hai sản phẩm, retrofit unique làm hỏng hàng cũ và lộ dữ liệu trong payload. Test một DB riêng trước và sau migration, chạy lại legacy suites, thử trùng Bank ID và cùng chuỗi ID ở Gateway, thử bỏ snapshot hoặc gắn giao dịch thành công lần hai. Rollback ứng dụng không xóa schema. Sau khi phát sinh Bank QR attempt, chỉ rollback về bản hỗ trợ hai phương thức và tắt tạo QR mới.
+
+### Kiểm thử và review M01
+
+- Kiểm tra `prisma validate`, `prisma migrate deploy`, `prisma migrate status` và `prisma migrate diff --exit-code --from-config-datasource --to-schema prisma/schema.prisma` trên PostgreSQL test sạch. Cả 24 migration được áp dụng, Prisma báo `No difference detected`.
+- `pnpm --filter backend test:integration sepay-bank-qr-migration.int-spec.ts` đạt. Test dùng SQL migration lịch sử trên DB scratch, tạo dữ liệu trước khi nâng cấp, kiểm tra writer cũ và xác nhận không còn DB scratch sau khi kết thúc. Giao dịch tiền ra và liên kết Attempt–Payment khác nhau bị từ chối. Gateway và Bank có thể có cùng chuỗi ID, Bank ID vẫn unique trong ledger.
+- Node 22 local: `pnpm test` 480/480, `pnpm --filter backend test:integration` 111/111, `pnpm --filter backend test:e2e` 290/290 và `pnpm test:e2e` 16/16. `pnpm lint`, backend `typecheck` và `build`, build ba portal qua `pnpm test:e2e:prepare`, Prettier trên test mới và kiểm tra secret đều đạt.
+- Architecture review nêu hai ràng buộc trên, đã bổ sung CHECK và khóa ngoại ghép. Security review không có phát hiện Critical, High hoặc Medium cho M01. M02/M03/M06 cần tiếp tục kiểm soát quyền truy cập snapshot và lưu/log có lọc. M04 kiểm tra đúng method và chọn đúng giao dịch thắng dưới khóa chung.

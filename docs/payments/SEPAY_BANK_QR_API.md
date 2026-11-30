@@ -1,0 +1,49 @@
+# Contract API Bank QR
+
+Thiết kế M01 ngày 2026-11-30. Các route Bank QR và Bank Webhook dưới đây là contract cho M02–M05. Xem [migration](SEPAY_BANK_QR_MIGRATION.md) để kiểm tra trạng thái triển khai.
+
+## Khởi tạo và đọc checkout
+
+| Request | Quyền và dữ liệu |
+| --- | --- |
+| `POST /api/v1/payments/sepay/bank-qr` | CUSTOMER sở hữu Booking, body `{ "bookingId": "<UUID>" }`. Xác thực UUID và từ chối trường dư như amount, reference hoặc account. |
+| `GET /api/v1/payments/sepay/bank-qr?bookingId=<UUID>` | CUSTOMER sở hữu Booking. Đọc attempt có thể tiếp tục, không tạo attempt. |
+| `GET /api/v1/payments/:paymentId` | Chủ sở hữu Payment. Giữ response hiện hữu; thêm trạng thái checkout Bank QR theo nhu cầu M05, dạng tương thích ngược. |
+| `POST /api/v1/payments/sepay` | Hosted Checkout hiện hữu. `method: POST` trong response legacy là HTTP form method. |
+
+Response Bank QR sử dụng `method: "BANK_QR"` tại route riêng. Amount là chuỗi số nguyên thập phân VND, theo quy ước API Payment hiện tại. `serverTime` và `expiresAt` dạng ISO 8601 UTC. `null` và dữ liệu tài khoản rỗng không hợp lệ đối với attempt Bank QR.
+
+| Trường | Kiểu | Nguồn |
+| --- | --- | --- |
+| `paymentId`, `attemptId` | UUID | Payment của Booking và attempt đang dùng |
+| `method` | `BANK_QR` | `PaymentAttempt.method` |
+| `amount`, `currency` | Chuỗi thập phân nguyên dương, `VND` | Snapshot attempt từ tổng Booking đã xác thực ở backend |
+| `bankAccount` | `{ bankCode, accountNumber, accountName }`, các trường là chuỗi | Snapshot lúc tạo attempt |
+| `transferContent` | Chuỗi | Reference duy nhất của attempt, dịch vụ tạo theo tài khoản chính TPBank |
+| `qrUrl` | Chuỗi URL | Dựng từ snapshot và nội dung chuyển khoản |
+| `expiresAt`, `serverTime` | Chuỗi ngày giờ | Hạn Booking/Reservation và thời gian backend lấy sau khóa |
+
+Yêu cầu khởi tạo lại trong thời hạn trả cùng attempt Bank QR. Khi một attempt đang còn hiệu lực, chỉ cung cấp luồng tiếp tục đúng phương thức đó. Backend chọn phương thức tạo mới qua feature flag. Kể cả khi tắt flag, Hosted Checkout không được lấy Bank QR attempt để tạo form hoặc tạo Hosted attempt song song. Backend tiếp tục cho đọc Bank QR attempt hiện có và xử lý giao dịch đã gửi tới. Kiểm tra quyền sở hữu, Booking `PENDING_PAYMENT`, các Reservation `HELD` còn hạn và amount dương trước khi trả QR. Giữ lỗi chuẩn của service khi Booking không thể thanh toán. M02 xác định mã lỗi riêng cho thiếu attempt, Bank QR tắt và có attempt thuộc phương thức khác để UI tiếp tục đúng luồng.
+
+UI chỉ chuyển sang đã thanh toán khi backend xác nhận Payment thành công và Booking đã được xác nhận. Các ngoại lệ tiền vào hiển thị thông tin hỗ trợ dành cho chủ sở hữu qua API status. Các chi tiết giao dịch chưa khớp và công cụ phân bổ thuộc Admin.
+
+## Bank Transaction Webhook
+
+`POST /api/v1/webhooks/sepay/bank-transactions` dùng Bank Webhook HMAC-SHA256. Xác thực `X-SePay-Timestamp` và `X-SePay-Signature` trên raw body trước xử lý. Merchant Gateway IPN tiếp tục ở `/api/v1/webhooks/sepay/ipn` với hợp đồng cũ. [Bank authentication](https://developer.sepay.vn/vi/sepay-webhooks/xac-thuc) · [Gateway IPN](https://developer.sepay.vn/vi/cong-thanh-toan/IPN)
+
+| Provider field | Cách lưu và kiểm tra |
+| --- | --- |
+| `id` | Decimal integer của Bank Webhook, lưu chính xác dạng chuỗi trong ledger. Từ chối loss of precision, hoặc đọc bằng parser giữ số nguyên nguyên vẹn. Khóa `(provider, providerTransactionId)` của ledger độc lập với Gateway. |
+| `gateway`, `accountNumber`, `subAccount` | Chuẩn hóa bank code, giữ account ở dạng chuỗi để bảo toàn số 0 đầu, chuẩn hóa sub-account rỗng thành null. Đối chiếu snapshot của attempt và phạm vi account được cấu hình. |
+| `transferType`, `transferAmount` | Chỉ nhận hướng được provider định nghĩa. Giao dịch ra được lưu để đối soát. Số tiền dương dạng số nguyên VND, chuyển sang `bigint` có kiểm tra. |
+| `transactionDate` | Parse định dạng giờ Việt Nam mà provider công bố. Lưu timestamp có timezone. Backend có `receivedAt` độc lập. |
+| `code`, `content`, `referenceCode` | Ưu tiên mã khớp chính xác với reference, có thể parse token độc lập từ nội dung theo quy tắc sẽ chốt ở M02/M03. Hai nguồn mâu thuẫn đưa vào đối soát. `referenceCode` là mã ngân hàng dùng cho reconciliation. Giới hạn dữ liệu lưu và chỉ giữ payload được lọc. |
+
+ACK đề xuất HTTP `201` và `{ "success": true }` khi giao dịch đã được ghi bền vững. Nếu lỗi xác thực, payload sai hoặc lỗi persist, trả HTTP lỗi thích hợp. Duplicate chỉ được ACK như replay khi identity đã được lưu. Khi cùng ID đi kèm dữ kiện khác, giữ nguyên dữ kiện và trạng thái của ledger gốc. M03 cần ghi xung đột đã lọc vào nơi đối soát bền vững. M03/M08 xác minh ACK/retry và mã thanh toán bằng fixture và SePay Test Mode. [Payload và ACK](https://developer.sepay.vn/vi/sepay-webhooks/tich-hop-webhook) · [Quy tắc retry](https://developer.sepay.vn/vi/sepay-webhooks/xu-ly-loi)
+
+## Tương thích và rollback
+
+- Migration ghi mặc định `HOSTED_CHECKOUT` cho attempt cũ và writer cũ. Bank QR dùng ledger riêng, `PaymentAttempt.providerTransactionId` vẫn là định danh của Gateway.
+- Ledger giữ các giao dịch chưa áp dụng, kể cả sai amount, sai account hoặc đến muộn. `matchedAttemptId` thể hiện attempt liên quan để điều tra. `appliedPaymentId` chỉ dành cho giao dịch Bank đã được áp dụng thành công, unique trên Payment.
+- Gateway IPN chỉ tìm và khóa Hosted attempt. Bank matching chỉ áp dụng vào Bank QR attempt, kiểm tra booking/payment, method và giao dịch thắng dưới khóa chung. Khóa unique của ledger bảo vệ Bank với Bank. Kiểm tra dưới khóa aggregate bảo vệ cả cạnh tranh Gateway với Bank.
+- Tắt feature flag tạo QR mới trước khi rollback. Giữ receiver và khả năng đọc attempt Bank QR đã tạo. Giữ schema và lịch sử để tiếp tục đối soát.
