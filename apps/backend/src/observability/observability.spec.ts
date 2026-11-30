@@ -42,6 +42,39 @@ describe('Observability privacy and context', () => {
       bankTransactionId,
     });
   });
+  it('keeps reconciliation counters while dropping banking and refund evidence', () => {
+    const lines: string[] = [];
+    const log = new JsonLogger((line) => lines.push(line));
+    const secret = 'synthetic-private-bank-and-refund-evidence';
+    jobContext('payment.bank_monitoring', () => {
+      log.emit('warn', 'payment.bank_monitoring.alert', {
+        receivedCount: 2,
+        staleReceivedCount: 1,
+        unresolvedConflictCount: 1,
+        pendingRefundCount: 3,
+        approvedPendingRefundCount: 2,
+        overdueRefundCount: 1,
+        oldestPendingRefundAgeSeconds: 86401,
+        reason: 'BANK_RECONCILIATION_REQUIRED',
+        accountNumber: secret,
+        accountName: secret,
+        providerTransactionId: secret,
+        transferReference: secret,
+        evidenceNote: secret,
+        metadata: { content: secret },
+      });
+    });
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      jobId: expect.any(String),
+      jobType: 'payment.bank_monitoring',
+      staleReceivedCount: 1,
+      pendingRefundCount: 3,
+      approvedPendingRefundCount: 2,
+      overdueRefundCount: 1,
+      oldestPendingRefundAgeSeconds: 86401,
+    });
+    expect(lines.join('')).not.toContain(secret);
+  });
   it('isolates concurrent async requests and binds only validated context IDs', async () => {
     const lines: string[] = [];
     const log = new JsonLogger((line) => lines.push(line));
