@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../audit/audit.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { BookingsModule } from '../bookings/bookings.module.js';
 import { RefundsModule } from '../refunds/refunds.module.js';
@@ -19,7 +20,13 @@ import { SepayBankQrProvider } from './providers/sepay/sepay-bank-qr.provider.js
 import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.js';
 
 @Module({
-  imports: [AuthModule, BookingsModule, RefundsModule, TicketsModule],
+  imports: [
+    AuditModule,
+    AuthModule,
+    BookingsModule,
+    RefundsModule,
+    TicketsModule,
+  ],
   controllers: [
     PaymentsController,
     SepayIpnController,

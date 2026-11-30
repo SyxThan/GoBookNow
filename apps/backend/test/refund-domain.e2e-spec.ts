@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { AuditService } from '../src/audit/audit.service.js';
 import { PrismaModule } from '../src/database/prisma/prisma.module.js';
 import { PrismaService } from '../src/database/prisma/prisma.service.js';
 import {
@@ -18,12 +19,15 @@ import {
   RefundService,
 } from '../src/refunds/refund.service.js';
 import type { BookingRefundResult } from '../src/bookings/cancellation/cancellation-policy.types.js';
+import { AdminRefundsService } from '../src/refunds/admin-refunds.service.js';
 import { assertIsolatedPaymentTestDatabase } from './payment-test-database.js';
 
 describe('Refund domain (e2e, PostgreSQL)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let refunds: RefundService;
+  let adminRefunds: AdminRefundsService;
+  let operatorId: string;
   const run = randomUUID().slice(0, 8);
   const userIds: string[] = [];
   const vendorIds: string[] = [];
@@ -42,8 +46,15 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
     await app.init();
     prisma = fixture.get(PrismaService);
     refunds = new RefundService(prisma);
+    adminRefunds = new AdminRefundsService(
+      prisma,
+      refunds,
+      new AuditService(prisma),
+      fixture.get(ConfigService),
+    );
 
     customerId = await createUser('customer');
+    operatorId = await createUser('refund-operator');
     const ownerId = await createUser('owner');
     const vendor = await prisma.vendor.create({
       data: {
@@ -60,6 +71,10 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
 
   afterAll(async () => {
     if (prisma) {
+      if (operatorId)
+        await prisma.auditLog.deleteMany({
+          where: { actorUserId: operatorId },
+        });
       await prisma.refund.deleteMany({
         where: { paymentId: { in: paymentIds } },
       });
@@ -126,6 +141,13 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
     return `refund:${run}:${label}`;
   }
 
+  async function recordTransfer(refundId: string) {
+    await adminRefunds.approve('PAYMENT', refundId, operatorId);
+    return adminRefunds.complete('PAYMENT', refundId, operatorId, {
+      transferReference: key(`fixture-transfer-${refundId}`),
+    });
+  }
+
   function cancellationResult(
     overrides: Partial<BookingRefundResult> = {},
   ): BookingRefundResult {
@@ -172,12 +194,12 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
       refundState: PaymentRefundState.NONE,
     });
 
-    await refunds.markRefundSucceeded(first.id);
+    await recordTransfer(first.id);
     summary = await refunds.getRefundSummary(payment.id);
     expect(summary.succeededRefundAmount).toBe(100_000n);
     expect(summary.refundState).toBe(PaymentRefundState.PARTIAL);
 
-    await refunds.markRefundSucceeded(second.id);
+    await recordTransfer(second.id);
     summary = await refunds.getRefundSummary(payment.id);
     expect(summary.succeededRefundAmount).toBe(250_000n);
     expect(summary.refundState).toBe(PaymentRefundState.FULL);
@@ -280,8 +302,8 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
       response: expect.objectContaining({ code: 'IDEMPOTENCY_KEY_CONFLICT' }),
     });
 
-    const succeeded = await refunds.markRefundSucceeded(first.id);
-    const succeededRetry = await refunds.markRefundSucceeded(first.id);
+    const succeeded = await recordTransfer(first.id);
+    const succeededRetry = await recordTransfer(first.id);
     expect(succeededRetry.succeededAt).toEqual(succeeded.succeededAt);
     await expect(refunds.cancelPendingRefund(first.id)).rejects.toMatchObject({
       response: expect.objectContaining({ code: 'INVALID_REFUND_TRANSITION' }),
@@ -396,7 +418,7 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
       reason: RefundReason.SYSTEM_CORRECTION,
       idempotencyKey: key('currency-snapshot'),
     });
-    await refunds.markRefundSucceeded(refund.id);
+    await recordTransfer(refund.id);
     const after = await prisma.payment.findUniqueOrThrow({
       where: { id: payment.id },
     });
@@ -435,7 +457,7 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
       remainingRefundableAmount: 125_000n,
       refundState: PaymentRefundState.NONE,
     });
-    await refunds.markRefundSucceeded(result.refund.id);
+    await recordTransfer(result.refund.id);
     await expect(refunds.getRefundSummary(payment.id)).resolves.toMatchObject({
       succeededRefundAmount: 125_000n,
       refundState: PaymentRefundState.PARTIAL,
@@ -456,7 +478,7 @@ describe('Refund domain (e2e, PostgreSQL)', () => {
     expect(full.outcome).toBe('REFUND_CREATED');
     if (full.outcome === 'REFUND_CREATED') {
       expect(full.refund.kind).toBe(RefundKind.FULL);
-      await refunds.markRefundSucceeded(full.refund.id);
+      await recordTransfer(full.refund.id);
     }
     await expect(
       refunds.getRefundSummary(fullPayment.payment.id),

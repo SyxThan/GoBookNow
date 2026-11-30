@@ -1,4 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AuditAction, AuditEntityType } from '../audit/audit.constants.js';
+import { AuditService } from '../audit/audit.service.js';
 import { CapacityService } from '../bookings/capacity.service.js';
 import { PrismaService } from '../database/prisma/prisma.service.js';
 import {
@@ -10,6 +16,7 @@ import {
   PaymentProvider,
   PaymentStatus,
   Prisma,
+  RefundStatus,
   ReservationStatus,
   SlotStatus,
   VoucherClaimStatus,
@@ -17,6 +24,12 @@ import {
 import { bindContext } from '../observability/context.js';
 import { logger } from '../observability/logger.js';
 import { TicketService } from '../tickets/ticket.service.js';
+import {
+  canManuallyMatchBankStatus,
+  isCurrentBankResolution,
+  latestBankResolution,
+  redactReconciliationReason,
+} from './bank-reconciliation-policy.js';
 import { lockBookingPaymentEntitlements } from './payment-entitlement-locks.js';
 import { SEPAY_BANK_QR_BANK_CODE } from './providers/sepay/sepay-bank-qr.provider.js';
 
@@ -25,6 +38,9 @@ const BANK_REFERENCE = /^GBQ[A-F0-9]{20}$/;
 const ledgerSelect = {
   id: true,
   status: true,
+  matchingReason: true,
+  matchedAttemptId: true,
+  appliedPaymentId: true,
   provider: true,
   direction: true,
   bankCode: true,
@@ -43,6 +59,12 @@ const candidateSelect = {
   paymentId: true,
   payment: { select: { bookingId: true } },
 } as const satisfies Prisma.PaymentAttemptSelect;
+
+const reservedBankRefund = {
+  where: { status: { in: [RefundStatus.PENDING, RefundStatus.SUCCEEDED] } },
+  select: { id: true },
+  take: 1,
+} satisfies Prisma.BankRefundFindManyArgs;
 
 const attemptSelect = {
   id: true,
@@ -150,12 +172,20 @@ export async function lockBankTransaction(
     SELECT "id" FROM "payment_provider_transactions"
     WHERE "id" = ${bankTransactionId}::uuid FOR UPDATE
   `);
-  if (rows.length !== 1) throw new Error('Bank transaction disappeared');
+  if (rows.length !== 1) {
+    throw new NotFoundException({
+      code: 'BANK_TRANSACTION_NOT_FOUND',
+      message: 'Bank transaction not found.',
+    });
+  }
 }
 
-function resolveReference(
-  ledger: Ledger,
-): { reference: string } | ExceptionOutcome {
+export function validateBankMoney(
+  ledger: Pick<
+    Ledger,
+    'direction' | 'bankCode' | 'subAccount' | 'deliveryFingerprint' | 'provider'
+  >,
+): ExceptionOutcome | undefined {
   if (ledger.direction !== BankTransactionDirection.IN) {
     return {
       status: BankTransactionStatus.WRONG_DIRECTION,
@@ -180,6 +210,13 @@ function resolveReference(
       reason: 'UNVERIFIED_BANK_TRANSACTION',
     };
   }
+}
+
+function resolveReference(
+  ledger: Ledger,
+): { reference: string } | ExceptionOutcome {
+  const failure = validateBankMoney(ledger);
+  if (failure) return failure;
 
   const references = [
     ...new Set(
@@ -217,6 +254,7 @@ export class SepayBankPaymentService {
     private readonly prisma: PrismaService,
     private readonly capacity: CapacityService,
     private readonly tickets: TicketService,
+    private readonly audit: AuditService,
   ) {}
 
   async processTransaction(bankTransactionId: string): Promise<void> {
@@ -234,6 +272,127 @@ export class SepayBankPaymentService {
       status: outcome.status,
       reason: outcome.reason,
       ticketCount: 'ticketCount' in outcome ? outcome.ticketCount : undefined,
+    });
+  }
+
+  async applyManually(
+    bankTransactionId: string,
+    attemptId: string,
+    actorUserId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(
+      (transaction) =>
+        this.applyManuallyInTransaction(
+          transaction,
+          bankTransactionId,
+          attemptId,
+          actorUserId,
+          reason,
+        ),
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+  }
+
+  private async applyManuallyInTransaction(
+    transaction: Prisma.TransactionClient,
+    bankTransactionId: string,
+    attemptId: string,
+    actorUserId: string,
+    reason: string,
+  ): Promise<void> {
+    const candidate = await transaction.paymentAttempt.findUnique({
+      where: { id: attemptId, method: PaymentAttemptMethod.BANK_QR },
+      select: candidateSelect,
+    });
+    if (!candidate)
+      throw new NotFoundException({
+        code: 'BANK_QR_ATTEMPT_NOT_FOUND',
+        message: 'Bank QR attempt not found.',
+      });
+
+    const reservationIds = await this.lockAggregate(transaction, candidate);
+    await lockBankTransaction(transaction, bankTransactionId);
+    const ledger =
+      await transaction.paymentProviderTransaction.findUniqueOrThrow({
+        where: { id: bankTransactionId },
+        select: {
+          ...ledgerSelect,
+          bankRefunds: reservedBankRefund,
+          _count: { select: { conflicts: true } },
+        },
+      });
+    if (ledger.status === BankTransactionStatus.MATCHED) {
+      if (
+        ledger.matchedAttemptId === candidate.id &&
+        ledger.appliedPaymentId === candidate.paymentId
+      )
+        return;
+      throw this.manualConflict('BANK_TRANSACTION_ALREADY_APPLIED');
+    }
+    if (!canManuallyMatchBankStatus(ledger.status)) {
+      throw this.manualConflict('BANK_TRANSACTION_NOT_MATCHABLE');
+    }
+    if (ledger._count.conflicts > 0) {
+      throw this.manualConflict('BANK_TRANSACTION_DELIVERY_CONFLICT');
+    }
+    if (ledger.bankRefunds.length > 0)
+      throw this.manualConflict('BANK_REFUND_RESERVED');
+    const previousResolution = await latestBankResolution(
+      transaction,
+      bankTransactionId,
+    );
+    if (
+      isCurrentBankResolution(
+        previousResolution?.metadata,
+        ledger._count.conflicts,
+      )
+    ) {
+      throw this.manualConflict('BANK_TRANSACTION_REVIEW_RESOLVED');
+    }
+    const invalidMoney = validateBankMoney(ledger);
+    if (invalidMoney) throw this.manualConflict(invalidMoney.reason);
+
+    const now = await this.databaseNow(transaction);
+    const outcome = await this.settle(
+      transaction,
+      ledger,
+      candidate.id,
+      undefined,
+      reservationIds,
+      now,
+    );
+    if (outcome.status !== BankTransactionStatus.MATCHED)
+      throw this.manualConflict(outcome.reason);
+    await this.writeOutcome(transaction, ledger, outcome, now, 'MANUAL_MATCH');
+    await this.audit.create(
+      {
+        actorUserId,
+        action: AuditAction.BANK_TRANSACTION_MATCHED,
+        entityType: AuditEntityType.BANK_TRANSACTION,
+        entityId: bankTransactionId,
+        metadata: {
+          reason: redactReconciliationReason(
+            reason,
+            ledger.accountNumber,
+            ledger.subAccount,
+          ),
+          attemptId,
+          paymentId: candidate.paymentId,
+          bookingId: candidate.payment.bookingId,
+          previousStatus: ledger.status,
+          previousReason: ledger.matchingReason,
+          conflictCount: ledger._count.conflicts,
+        },
+      },
+      transaction,
+    );
+  }
+
+  private manualConflict(code: string): ConflictException {
+    return new ConflictException({
+      code,
+      message: 'Bank transaction cannot be applied to this attempt.',
     });
   }
 
@@ -273,21 +432,23 @@ export class SepayBankPaymentService {
         select: {
           status: true,
           conflicts: { select: { receivedAt: true }, take: 1 },
+          bankRefunds: reservedBankRefund,
         },
       });
     if (current.status !== BankTransactionStatus.RECEIVED) return;
 
-    const [clock] = await transaction.$queryRaw<{ now: Date }[]>`
-      SELECT clock_timestamp() AS "now"
-    `;
-    if (!clock) throw new Error('Failed to read database time');
-    const now = clock.now;
+    const now = await this.databaseNow(transaction);
 
     let outcome: LedgerOutcome;
     if (current.conflicts.length > 0) {
       outcome = {
         status: BankTransactionStatus.MANUAL_REVIEW,
         reason: 'DELIVERY_CONFLICT',
+      };
+    } else if (current.bankRefunds.length > 0) {
+      outcome = {
+        status: BankTransactionStatus.MANUAL_REVIEW,
+        reason: 'BANK_REFUND_RESERVED',
       };
     } else if (!('reference' in reference)) {
       outcome = reference;
@@ -307,11 +468,32 @@ export class SepayBankPaymentService {
       );
     }
 
+    await this.writeOutcome(transaction, ledger, outcome, now);
+    return outcome;
+  }
+
+  private async databaseNow(
+    transaction: Prisma.TransactionClient,
+  ): Promise<Date> {
+    const [clock] = await transaction.$queryRaw<
+      { now: Date }[]
+    >`SELECT clock_timestamp() AS "now"`;
+    if (!clock) throw new Error('Failed to read database time');
+    return clock.now;
+  }
+
+  private async writeOutcome(
+    transaction: Prisma.TransactionClient,
+    ledger: Pick<Ledger, 'id' | 'status'>,
+    outcome: LedgerOutcome,
+    now: Date,
+    manualReason?: 'MANUAL_MATCH',
+  ): Promise<void> {
     const write = await transaction.paymentProviderTransaction.updateMany({
-      where: { ...where, status: BankTransactionStatus.RECEIVED },
+      where: { id: ledger.id, status: ledger.status },
       data: {
         status: outcome.status,
-        matchingReason: outcome.reason,
+        matchingReason: manualReason ?? outcome.reason,
         matchedAttemptId: outcome.matchedAttemptId,
         appliedPaymentId:
           'appliedPaymentId' in outcome ? outcome.appliedPaymentId : undefined,
@@ -320,7 +502,6 @@ export class SepayBankPaymentService {
     });
     if (write.count !== 1)
       throw new Error('Bank transaction changed during settlement');
-    return outcome;
   }
 
   private async lockAggregate(
@@ -351,7 +532,7 @@ export class SepayBankPaymentService {
     transaction: Prisma.TransactionClient,
     ledger: Ledger,
     attemptId: string,
-    reference: string,
+    reference: string | undefined,
     reservationIds: string[],
     now: Date,
   ): Promise<LedgerOutcome> {
@@ -411,7 +592,7 @@ export class SepayBankPaymentService {
   private validateAttempt(
     ledger: Ledger,
     attempt: Attempt,
-    reference: string,
+    reference: string | undefined,
     reservationIds: string[],
     now: Date,
   ): ExceptionOutcome | undefined {
@@ -419,7 +600,10 @@ export class SepayBankPaymentService {
       payment,
       payment: { booking },
     } = attempt;
-    if (attempt.merchantReference !== reference) {
+    if (
+      !BANK_REFERENCE.test(attempt.merchantReference) ||
+      (reference !== undefined && attempt.merchantReference !== reference)
+    ) {
       return {
         status: BankTransactionStatus.MANUAL_REVIEW,
         reason: 'REFERENCE_CHANGED',

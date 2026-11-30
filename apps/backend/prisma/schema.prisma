@@ -219,6 +219,10 @@ model User {
   actorAuditLogs                  AuditLog[]                 @relation("AuditActor")
   checkedInTickets                Ticket[]                   @relation("TicketCheckedInBy")
   bookingCancellations            BookingCancellation[]      @relation("BookingCancellationRequester")
+  approvedRefunds                 Refund[]                   @relation("RefundApprover")
+  executedRefunds                 Refund[]                   @relation("RefundExecutor")
+  approvedBankRefunds             BankRefund[]               @relation("BankRefundApprover")
+  executedBankRefunds             BankRefund[]               @relation("BankRefundExecutor")
 
   @@index([status])
   @@index([deletedAt])
@@ -808,6 +812,7 @@ model PaymentProviderTransaction {
   appliedAttempt PaymentAttempt?                     @relation("AppliedBankTransactionAttempt", fields: [matchedAttemptId, appliedPaymentId], references: [id, paymentId], onDelete: Restrict, map: "payment_provider_transactions_application_attempt_fkey")
   appliedPayment Payment?                            @relation(fields: [appliedPaymentId], references: [id], onDelete: Restrict)
   conflicts      PaymentProviderTransactionConflict[]
+  bankRefunds    BankRefund[]
 
   @@unique([provider, providerTransactionId], map: "payment_provider_transactions_provider_id_key")
   @@index([status, receivedAt])
@@ -868,16 +873,56 @@ model Refund {
   succeededAt DateTime? @map("succeeded_at") @db.Timestamptz(3)
   cancelledAt DateTime? @map("cancelled_at") @db.Timestamptz(3)
 
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(3)
+  approvedByUserId  String?   @map("approved_by_user_id") @db.Uuid
+  executedByUserId  String?   @map("executed_by_user_id") @db.Uuid
+  transferReference String?   @map("transfer_reference") @db.VarChar(128)
+  evidenceNote      String?   @map("evidence_note") @db.VarChar(500)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   payment             Payment              @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   bookingCancellation BookingCancellation?
+  approvedBy          User?                @relation("RefundApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  executedBy          User?                @relation("RefundExecutor", fields: [executedByUserId], references: [id], onDelete: Restrict)
 
   @@index([paymentId])
   @@index([paymentId, status])
   @@index([status])
+  @@index([status, requestedAt])
   @@map("refunds")
+}
+
+model BankRefund {
+  id                String       @id @default(uuid()) @db.Uuid
+  bankTransactionId String       @map("bank_transaction_id") @db.Uuid
+  idempotencyKey    String       @unique @map("idempotency_key") @db.VarChar(128)
+  status            RefundStatus @default(PENDING)
+  kind              RefundKind
+  reason            RefundReason @default(MANUAL_ADJUSTMENT)
+  reasonNote        String?      @map("reason_note") @db.VarChar(500)
+  amount            BigInt       @db.BigInt
+  currency          String       @default("VND") @db.VarChar(3)
+
+  requestedAt       DateTime  @default(now()) @map("requested_at") @db.Timestamptz(3)
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(3)
+  approvedByUserId  String?   @map("approved_by_user_id") @db.Uuid
+  succeededAt       DateTime? @map("succeeded_at") @db.Timestamptz(3)
+  executedByUserId  String?   @map("executed_by_user_id") @db.Uuid
+  transferReference String?   @map("transfer_reference") @db.VarChar(128)
+  evidenceNote      String?   @map("evidence_note") @db.VarChar(500)
+  cancelledAt       DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  bankTransaction PaymentProviderTransaction @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict)
+  approvedBy      User?                      @relation("BankRefundApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  executedBy      User?                      @relation("BankRefundExecutor", fields: [executedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([bankTransactionId, status])
+  @@index([status, requestedAt])
+  @@map("bank_refunds")
 }
 
 model BookingCancellation {

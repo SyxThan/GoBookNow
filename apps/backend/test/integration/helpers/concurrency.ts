@@ -4,7 +4,7 @@ import { assertIntegrationDatabase } from './test-environment.js';
 
 /** Hold a row until all requests are visibly waiting in PostgreSQL, then release together. */
 export async function contendOnRow<T>(
-  table: 'slots' | 'bookings',
+  table: 'slots' | 'bookings' | 'payment_provider_transactions',
   id: string,
   operations: Array<() => Promise<T>>,
 ): Promise<T[]> {
