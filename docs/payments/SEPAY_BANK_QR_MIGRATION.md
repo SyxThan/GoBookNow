@@ -806,7 +806,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | --- | --- | --- |
 | M00 Audit repository | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m00-audit`, commit `9f36ee908038cb1083e89283bc2fe8500666e058`. [PR #50](https://github.com/SyxThan/GoBookNow/pull/50) đã merge vào `feat/sepay-bank-qr` tại `b3e50b20789351bff3da15a11434cd038849d705`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353303714), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353303759)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353783394), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353783410)). |
 | M01 Domain và additive migration | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m01-domain-migration`, commit `5c4294d34b819399745827a2c35d0bdddec729bb`. [PR #51](https://github.com/SyxThan/GoBookNow/pull/51) đã merge vào `feat/sepay-bank-qr` tại `efda0a1dba60d8980c89cadb3a96280c44e84568`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46355821402), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46355821308)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46356271634), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46356271612)). |
-| M02 Backend Bank QR và PaymentAttempt | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m02-bank-qr-backend`, từ `47fdd59dfed949e589fbf1fa96e174f40fb19e40`. Commit và PR chờ kiểm thử. |
+| M02 Backend Bank QR và PaymentAttempt | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m02-bank-qr-backend`, commit `a1c7ca03c6a2c9e7112c60688a94623c3c7a8e4e`. [PR #52](https://github.com/SyxThan/GoBookNow/pull/52) đã merge vào `feat/sepay-bank-qr` tại `ade9968f9d474f842bf7f6b87a261bbb2b644b76`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358438507), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358438462)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358949182), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358949123)). |
 | M03 Bank Transaction Webhook | [ ] | Sau M01 và xác nhận auth, ACK và fixture sandbox của cấu hình thực tế. |
 | M04 Matching và confirmation | [ ] | Sau M02/M03, kiểm thử cạnh tranh với hold, expiration và Hosted Checkout. |
 | M05 Frontend QR checkout | [ ] | Sau khi có contract API, trạng thái và khả năng phục hồi attempt. |
@@ -843,6 +843,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | 2026-11-30 | Codex | Đóng M01 sau khi PR #51 và CI tích hợp đạt. Contract API đã được thêm, runtime thuộc M02/M03. |
 | 2026-11-30 | Codex | Bắt đầu M02. Adapter tài khoản chính TPBank và các test dùng fixture. Feature flag tạo QR mặc định tắt. |
 | 2026-11-30 | Người dùng | Chốt quy tắc mã thanh toán GBQ và tiếp nhận giao dịch cả khi thiếu mã. |
+| 2026-11-30 | Codex | Đóng M02 sau khi PR #52 và CI tích hợp đạt. Giữ flag tạo QR tắt mặc định. |
 
 ### Kế hoạch kỹ thuật M01
 
