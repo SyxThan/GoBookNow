@@ -42,15 +42,17 @@ M02 đọc `SEPAY_BANK_QR_ENABLED` ở backend, mặc định tắt. Khi thử b
 
 `POST /api/v1/webhooks/sepay/bank-transactions` dùng Bank Webhook HMAC-SHA256. Xác thực `X-SePay-Timestamp` và `X-SePay-Signature` trên raw body trước xử lý. Merchant Gateway IPN tiếp tục ở `/api/v1/webhooks/sepay/ipn` với hợp đồng cũ. [Bank authentication](https://developer.sepay.vn/vi/sepay-webhooks/xac-thuc) · [Gateway IPN](https://developer.sepay.vn/vi/cong-thanh-toan/IPN)
 
+Khai báo `SEPAY_BANK_WEBHOOK_SECRET` riêng ở backend. Giá trị không dành cho client hoặc biến `NEXT_PUBLIC_*`. Production yêu cầu secret riêng tối thiểu 32 byte khi bật tạo QR hoặc cấu hình receiver. Tắt cờ tạo QR không tắt receiver đã có secret. Chữ ký dùng bytes gốc của JSON, dạng `sha256=<hex>`. Timestamp là Unix seconds và lệch tối đa 5 phút. Route giới hạn body 64 KiB và không nhận nội dung nén.
+
 | Provider field | Cách lưu và kiểm tra |
 | --- | --- |
 | `id` | Decimal integer của Bank Webhook, lưu chính xác dạng chuỗi trong ledger. Từ chối loss of precision, hoặc đọc bằng parser giữ số nguyên nguyên vẹn. Khóa `(provider, providerTransactionId)` của ledger độc lập với Gateway. |
 | `gateway`, `accountNumber`, `subAccount` | Chuẩn hóa bank code, giữ account ở dạng chuỗi để bảo toàn số 0 đầu, chuẩn hóa sub-account rỗng thành null. Đối chiếu snapshot của attempt và phạm vi account được cấu hình. |
 | `transferType`, `transferAmount` | Chỉ nhận hướng được provider định nghĩa. Giao dịch ra được lưu để đối soát. Số tiền dương dạng số nguyên VND, chuyển sang `bigint` có kiểm tra. |
 | `transactionDate` | Parse định dạng giờ Việt Nam mà provider công bố. Lưu timestamp có timezone. Backend có `receivedAt` độc lập. |
-| `code`, `content`, `referenceCode` | Ưu tiên mã khớp chính xác với reference, có thể parse token độc lập từ nội dung theo quy tắc sẽ chốt ở M02/M03. Hai nguồn mâu thuẫn đưa vào đối soát. `referenceCode` là mã ngân hàng dùng cho reconciliation. Giới hạn dữ liệu lưu và chỉ giữ payload được lọc. |
+| `code`, `content`, `referenceCode` | Giữ riêng mã `code` và các token GBQ hoàn chỉnh từ `content`, chuẩn hóa chữ ASCII thành viết hoa trước khi so khớp. Hai nguồn mâu thuẫn đưa vào đối soát. `referenceCode` là mã ngân hàng dùng cho reconciliation. Lưu dữ kiện có cấu trúc và fingerprint, chỉ giữ token thanh toán từ nội dung để tránh lưu mô tả tùy ý hoặc thông tin cá nhân. |
 
-ACK đề xuất HTTP `201` và `{ "success": true }` khi giao dịch đã được ghi bền vững. Nếu lỗi xác thực, payload sai hoặc lỗi persist, trả HTTP lỗi thích hợp. Duplicate chỉ được ACK như replay khi identity đã được lưu. Khi cùng ID đi kèm dữ kiện khác, giữ nguyên dữ kiện và trạng thái của ledger gốc. M03 cần ghi xung đột đã lọc vào nơi đối soát bền vững. M03/M08 xác minh ACK/retry và mã thanh toán bằng fixture và SePay Test Mode. [Payload và ACK](https://developer.sepay.vn/vi/sepay-webhooks/tich-hop-webhook) · [Quy tắc retry](https://developer.sepay.vn/vi/sepay-webhooks/xu-ly-loi)
+ACK là HTTP `201` và `{ "success": true }` sau khi dữ liệu commit. Lỗi xác thực, payload sai hoặc lỗi persist trả HTTP lỗi. Cùng ID và fingerprint thì ACK như replay. Cùng ID với dữ kiện khác giữ nguyên ledger gốc và lưu một hồ sơ xung đột đã lọc theo fingerprint. M04 cần kiểm tra xung đột dưới khóa ledger trước khi tự áp dụng. Nếu giao dịch đã được áp dụng trước khi xung đột đến, giữ lịch sử và đưa hồ sơ mới vào đối soát. M03/M08 xác minh ACK/retry và mã thanh toán bằng fixture và SePay Test Mode. [Payload và ACK](https://developer.sepay.vn/vi/sepay-webhooks/tich-hop-webhook) · [Quy tắc retry](https://developer.sepay.vn/vi/sepay-webhooks/xu-ly-loi)
 
 ## Tương thích và rollback
 
