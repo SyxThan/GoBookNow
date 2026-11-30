@@ -5,6 +5,7 @@ on:
     branches:
       - develop
       - main
+      - feat/sepay-bank-qr
 
   push:
     branches:
@@ -15,6 +16,7 @@ on:
       - test/e2e
       - chore/security-observability
       - feat/frontend-neo-brutalism
+      - feat/sepay-bank-qr
 
 jobs:
   quality:
