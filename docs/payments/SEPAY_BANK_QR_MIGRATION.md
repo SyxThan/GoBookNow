@@ -810,7 +810,7 @@ Cập nhật 2026-12-01 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M03 Bank Transaction Webhook | [x] | Hoàn thành 2026-11-30. Commit `111fc23944a4763b815537c91463ccc9cdd87c30`, [PR #53](https://github.com/SyxThan/GoBookNow/pull/53), merge `444e355594f64b75f589239f581d22d5d7c66995`. CI module PASS và CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46378822592), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46378822529)). |
 | M04 Matching và confirmation | [x] | Hoàn thành 2026-11-30. Commit `e2ba026488545696a024b436364874ef0ab0ca48`, [PR #54](https://github.com/SyxThan/GoBookNow/pull/54), merge `1127ee9254addc4a4511d146168ee02a24c85f3c`. CI module PASS, CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46382147078), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46382147141)). |
 | M05 Frontend QR checkout | [x] | Commit `9197cce`, visual fix `a489b5b`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55), merge `27b04bba662d297245dfbb5195c217cafc852feb`. CI module và tích hợp PASS ([Quality](https://github.com/SyxThan/GoBookNow/actions/runs/46432583406), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46432583333), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46432583221)). |
-| M06 Refund và Admin | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m06-refund-admin`, từ `94129b0`. Backend commit `14a328765188d97196d9590ca94e495f7a64ce33`; local functional checks đạt, đang xác minh visual và CI. |
+| M06 Refund và Admin | [x] | Hoàn thành 2026-12-01, `feat/sepay-bank-qr-m06-refund-admin`; commits `14a3287`, `f54f277`, `187534e`. [PR #56](https://github.com/SyxThan/GoBookNow/pull/56), merge `3bde031495fdbcd3f3d7cd029b524a6354aa9ed9`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46489400217), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46489400353), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46489400340)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46491067373), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46491067291), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46491067375)). |
 | M07 Reconciliation, monitoring và rollout | [ ] | Sau M03/M04, xác minh quyền API giao dịch. |
 | M08 Final verification và bàn giao | [ ] | Sau các module đã tích hợp. |
 
@@ -829,7 +829,7 @@ Cập nhật 2026-12-01 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 - [x] D-04 người dùng chọn prefix `GBQ`, hậu tố 20 ký tự chữ/số và nhận cả giao dịch thiếu mã để đối soát. Backend tạo 20 ký tự hex viết hoa. Xác minh cấu hình và sự kiện Test Mode trong M03/M08.
 - [!] Vận hành webhook: xác minh phạm vi tài khoản, retry non-2xx và ACK bằng sự kiện Test Mode. Contract công bố cho phép thử HTTP 201 với `success:true` và HMAC trên raw body.
 - [x] D-08 người dùng xác nhận hoàn thủ công có audit ngày 2026-11-30. Tách bước duyệt và ghi bằng chứng chuyển tiền. Khoản đến muộn hoặc chưa phân bổ cần đối soát trước khi hoàn và áp giới hạn theo số thực nhận.
-- [!] D-10 cần xác minh quyền API giao dịch v2. ID webhook và ID v2 có định dạng khác, việc đối chiếu dùng dữ kiện ngân hàng khi đủ phân biệt.
+- [!] D-10 ngày 2026-12-01 người dùng xác nhận Test Mode chưa được cấp quyền đọc API giao dịch v2. Đối chiếu SePay thực tế và phát hiện webhook bị bỏ lỡ bị chặn tới khi có quyền; phần job nội bộ, logging, monitoring và runbook có thể làm độc lập. ID webhook và ID v2 có định dạng khác, việc đối chiếu dùng dữ kiện ngân hàng khi đủ phân biệt.
 - Branch tích hợp có tên `feat/sepay-bank-qr`. Branch module dùng dạng `feat/sepay-bank-qr-mNN-…` vì giới hạn namespace của Git. M00 bổ sung trigger cho Quality/PostgreSQL integration và ba portal E2E. Visual CI riêng của frontend thất bại ở khởi động Next trên Windows tại baseline và được theo dõi để xác minh phần UI ở M05/M08. [Run visual baseline](https://github.com/SyxThan/GoBookNow/actions/runs/40371612576)
 
 ### Nhật ký module
@@ -939,3 +939,16 @@ Visual CI repair ngày 2026-11-30 sửa fixture Booking/heading cũ, camera dete
 M06 browser ngày 2026-12-01 đạt legacy journey 16/16, Bank QR 4/4 và Admin finance 2/2 trên desktop/mobile. Admin journey gửi webhook HMAC synthetic vào Nest thật, lọc/đọc giao dịch tài khoản đã che, tạo hoàn một phần, duyệt giữ PENDING, thử quyền CUSTOMER nhận 403, nhập chứng từ và kiểm tra SUCCEEDED cùng ba audit row trong PostgreSQL. Workflow E2E đã thêm suite Admin finance và artifacts riêng. Visual comparison đang chạy; chưa có kết quả CI cho M06.
 
 Scoped visual/axe Admin đạt 68/68, thêm 20 baseline tài chính cho 5 trang trên 4 viewport; ảnh cũ thay đổi theo điều hướng tài chính và Attempt ID. Đã review ảnh tài khoản che, biểu mẫu duyệt và chứng từ, desktop/mobile không tràn nội dung. Full visual compare 204 ca và CI chờ kết quả. Typecheck frontend và typed lint backend bản cuối đạt. Secret scan đạt, không có runtime env hoặc dữ liệu tài khoản thật trong commit.
+
+### Đóng M06 — 2026-12-01
+
+Các trạng thái chờ CI trong nhật ký bên trên đã được đóng. PR #56 merge vào branch tích hợp tại `3bde031495fdbcd3f3d7cd029b524a6354aa9ed9`. Cả Quality, PostgreSQL, browser journeys và visual đạt ở module lẫn integration SHA. Visual CI tích hợp xác nhận 204/204 ca, không cập nhật snapshot trong lượt compare.
+
+- [x] 4.1 Audit Refund/policy snapshot: báo cáo M00 và regression tài chính.
+- [x] 4.2–4.4 Duyệt riêng và ghi nhận bằng chứng thủ công: AdminRefundsService, migration 26, HTTP/browser tests.
+- [x] 4.5–4.8 Admin điều tra/match/resolve và audit actor: 6 PostgreSQL Admin Bank cases, Admin UI và 20 visual cases mới.
+- [x] 4.9–4.10 Cap tiền đã thu, partial/full, retry, race và audit rollback: 5 PostgreSQL Admin Refund cases cùng Refund domain HTTP regression.
+
+Một lượt full visual local bị vô hiệu do agent chính đổi branch trong lúc test chạy: 4 baseline mới tạm vắng nên test ghi ảnh vào working tree. Các ảnh phát sinh đã được lưu riêng trong thư mục tmp, không commit. Đã khôi phục baseline đã commit và chạy lại trên branch ổn định. Kết quả lượt bị vô hiệu không được dùng làm bằng chứng PASS. CI module và integration chạy từ checkout riêng nên không bị ảnh hưởng.
+
+Blocker chuyển tiếp: SePay Test Mode HTTPS/retry/ACK chưa có bằng chứng thực tế và Test Mode chưa có quyền API v2 theo xác nhận người dùng. Không bật production hoặc gửi giao dịch thật. M07 sẽ tách phần độc lập có thể kiểm thử và phần provider verification bị chặn.
