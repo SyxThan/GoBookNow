@@ -916,3 +916,5 @@ M05 browser verification đạt 16/16 legacy journey và Bank QR desktop 2/2 + m
 Commit implementation `9197cce8d82e482aa0470b376dd55bb6578bfd06`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55). Quality và PostgreSQL PASS, browser journeys PASS ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133025)). Visual FAIL 72 ca ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133226)), gồm khác biệt ảnh và heading/route lỗi ở nhiều trang ngoài thanh toán. Lỗi startup Windows đã được khắc phục, suite nay chạy tới assertions.
 
 [!] M05 chưa merge và chưa hoàn thành. Chờ quyết định phạm vi cập nhật visual toàn dự án hoặc chỉ phần thanh toán. M06–M08 chưa bắt đầu. SePay Test Mode qua HTTPS và quyền API đối soát vẫn cần xác minh trước cutover.
+
+Visual CI repair ngày 2026-11-30 sửa fixture Booking/heading cũ, camera deterministic và thời gian cố định. Review 84 ảnh thay đổi, cập nhật baseline theo UI hiện hành, giữ tolerance 100 pixel và toàn bộ assertion/axe. Full compare local Windows đạt 184/184 sau cập nhật (không dùng update-snapshots ở lượt xác minh). Một lỗi ERR_NO_BUFFER_SPACE trước navigation ở lượt update đã được chạy lại và đạt.
