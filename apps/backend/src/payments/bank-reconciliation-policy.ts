@@ -63,7 +63,8 @@ export function latestBankResolution(
   return client.auditLog.findFirst({
     where: {
       entityType: AuditEntityType.BANK_TRANSACTION,
-      entityId: bankTransactionId,
+      // Older audit writers preserved the accepted UUID path casing.
+      entityId: { equals: bankTransactionId, mode: 'insensitive' },
       action: AuditAction.BANK_TRANSACTION_RESOLVED,
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

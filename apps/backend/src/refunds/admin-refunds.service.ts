@@ -233,6 +233,7 @@ export class AdminRefundsService {
     key: string | undefined,
     input: CreateBankRefundDto,
   ) {
+    bankTransactionId = bankTransactionId.toLowerCase();
     const idempotencyKey = text(key, 128);
     if (!idempotencyKey) {
       throw new BadRequestException({

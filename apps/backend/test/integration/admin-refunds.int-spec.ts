@@ -47,6 +47,7 @@ describe('Admin manual refunds (PostgreSQL)', () => {
 
   async function incoming(
     fields: {
+      id?: string;
       accountNumber?: string;
       direction?: 'IN' | 'OUT';
       deliveryFingerprint?: string | null;
@@ -230,6 +231,31 @@ describe('Admin manual refunds (PostgreSQL)', () => {
       await prisma.auditLog.count({ where: { entityId: winning.body.id } }),
     ).toBe(3);
     expect(await prisma.payment.count()).toBe(0);
+  });
+
+  it('replays a Bank refund when the transaction UUID casing changes', async () => {
+    const { prisma } = context();
+    const { bankRefund } = await operators();
+    const receipt = await incoming({
+      id: 'abcdef12-3456-4789-9012-abcdef345678',
+    });
+    const key = randomUUID();
+
+    const original = await bankRefund(
+      receipt.id.toUpperCase(),
+      '1000',
+      key,
+    ).expect(201);
+    const replay = await bankRefund(receipt.id, '1000', key).expect(201);
+    const uppercaseReplay = await bankRefund(
+      receipt.id.toUpperCase(),
+      '1000',
+      key,
+    ).expect(201);
+
+    expect(replay.body).toEqual(original.body);
+    expect(uppercaseReplay.body).toEqual(original.body);
+    expect(await prisma.bankRefund.count()).toBe(1);
   });
 
   it('does not create a refund for an unknown receiving account, outgoing transfer or unverified receipt', async () => {

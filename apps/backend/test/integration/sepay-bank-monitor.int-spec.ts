@@ -103,7 +103,8 @@ describe('SePay Bank monitoring snapshot (PostgreSQL)', () => {
           actorUserId: admin.id,
           action: 'BANK_TRANSACTION_RESOLVED',
           entityType: 'PaymentProviderTransaction',
-          entityId: id,
+          // Historical writers could persist the accepted UUID path casing.
+          entityId: id.toUpperCase(),
           metadata: { conflictCount },
           createdAt,
         },

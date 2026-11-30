@@ -93,19 +93,19 @@ export class SepayBankMonitorService {
         FROM payment_provider_transaction_conflicts
         GROUP BY bank_transaction_id
       ),
+      latest_resolution AS (
+        SELECT DISTINCT ON (lower(entity_id))
+          lower(entity_id) AS ledger_id, metadata
+        FROM audit_logs
+        WHERE entity_type = ${AuditEntityType.BANK_TRANSACTION}
+          AND action = ${AuditAction.BANK_TRANSACTION_RESOLVED}
+        ORDER BY lower(entity_id), created_at DESC, id DESC
+      ),
       unresolved_cases AS (
         SELECT ledger.status, ledger.received_at, COALESCE(conflicts.delivery_count, 0) AS delivery_count
         FROM payment_provider_transactions ledger
         LEFT JOIN conflict_counts conflicts ON conflicts.bank_transaction_id = ledger.id
-        LEFT JOIN LATERAL (
-          SELECT audit.metadata
-          FROM audit_logs audit
-          WHERE audit.entity_type = ${AuditEntityType.BANK_TRANSACTION}
-            AND audit.entity_id = ledger.id::text
-            AND audit.action = ${AuditAction.BANK_TRANSACTION_RESOLVED}
-          ORDER BY audit.created_at DESC, audit.id DESC
-          LIMIT 1
-        ) resolution ON true
+        LEFT JOIN latest_resolution resolution ON resolution.ledger_id = ledger.id::text
         WHERE (ledger.status NOT IN ('RECEIVED', 'MATCHED') OR conflicts.delivery_count > 0)
           AND resolution.metadata->'conflictCount'
             IS DISTINCT FROM to_jsonb(COALESCE(conflicts.delivery_count, 0))

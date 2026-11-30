@@ -7,6 +7,7 @@ import {
 } from '../../src/audit/audit.constants.js';
 import { Prisma } from '../../src/generated/prisma/client.js';
 import { PaymentsService } from '../../src/payments/payments.service.js';
+import { SepayBankMonitorService } from '../../src/payments/sepay-bank-monitor.service.js';
 import { SepayBankPaymentService } from '../../src/payments/sepay-bank-payment.service.js';
 import { contendOnRow } from './helpers/concurrency.js';
 import { integrationSuite } from './helpers/test-app.js';
@@ -163,12 +164,12 @@ describe('Admin Bank reconciliation (PostgreSQL)', () => {
     const { row, booking, checkout, http, admin, adminToken } = await setup();
     const send = (attemptId: string, reason: string) =>
       http
-        .post(`${root}/${row.id}/match`)
+        .post(`${root}/${row.id.toUpperCase()}/match`)
         .auth(adminToken, { type: 'bearer' })
         .send({ attemptId, reason });
     await send(checkout.attemptId, '   ').expect(400);
     await send(
-      checkout.attemptId,
+      checkout.attemptId.toUpperCase(),
       `Shared statement corroborates the receipt on ${account}`,
     )
       .expect(200)
@@ -375,6 +376,63 @@ describe('Admin Bank reconciliation (PostgreSQL)', () => {
       );
     await send().expect(200);
     expect(await auditEvents(row.id)).toHaveLength(2);
+  });
+
+  it('uses the same resolution when the transaction UUID casing changes', async () => {
+    const { app, prisma } = context();
+    const { row, checkout, http, adminToken } = await setup({
+      id: 'abcdef01-2345-4678-9012-abcdef345678',
+    });
+    const monitor = app.get(SepayBankMonitorService);
+    const authorize = { type: 'bearer' } as const;
+    const resolve = (id: string) =>
+      http
+        .post(`${root}/${id}/resolve`)
+        .auth(adminToken, authorize)
+        .send({ reason: 'Reconciled with the original statement' })
+        .expect(200);
+
+    const first = await resolve(row.id.toUpperCase());
+    const samePathReplay = await resolve(row.id.toUpperCase());
+    const detail = await http
+      .get(`${root}/${row.id}`)
+      .auth(adminToken, authorize)
+      .expect(200);
+    const list = await http.get(root).auth(adminToken, authorize).expect(200);
+    const snapshot = await monitor.collect();
+    const match = await http
+      .post(`${root}/${row.id}/match`)
+      .auth(adminToken, authorize)
+      .send({ attemptId: checkout.attemptId, reason: 'Already resolved' });
+    const replay = await resolve(row.id);
+    const audit = await prisma.auditLog.findMany({
+      where: { action: AuditAction.BANK_TRANSACTION_RESOLVED },
+      select: { entityId: true },
+    });
+
+    expect(first.body.resolvedAt).toEqual(expect.any(String));
+    const resolution = {
+      id: row.id,
+      resolvedAt: first.body.resolvedAt,
+      canResolve: false,
+    };
+    expect({
+      detail: detail.body,
+      list: list.body,
+      snapshot,
+      match: { status: match.status, code: match.body.code },
+      samePathReplay: samePathReplay.body,
+      replay: replay.body,
+      audit,
+    }).toMatchObject({
+      detail: { ...resolution, audit: first.body.audit },
+      list: { data: [{ id: row.id, resolvedAt: resolution.resolvedAt }] },
+      snapshot: { unresolvedExceptionCount: 0 },
+      match: { status: 409, code: 'BANK_TRANSACTION_REVIEW_RESOLVED' },
+      samePathReplay: { ...resolution, audit: first.body.audit },
+      replay: { ...resolution, audit: first.body.audit },
+      audit: [{ entityId: row.id }],
+    });
   });
 
   it('serializes manual application and an unapplied bank refund on the same transfer', async () => {

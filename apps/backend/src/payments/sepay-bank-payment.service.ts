@@ -340,7 +340,7 @@ export class SepayBankPaymentService {
       throw this.manualConflict('BANK_REFUND_RESERVED');
     const previousResolution = await latestBankResolution(
       transaction,
-      bankTransactionId,
+      ledger.id,
     );
     if (
       isCurrentBankResolution(
@@ -370,14 +370,14 @@ export class SepayBankPaymentService {
         actorUserId,
         action: AuditAction.BANK_TRANSACTION_MATCHED,
         entityType: AuditEntityType.BANK_TRANSACTION,
-        entityId: bankTransactionId,
+        entityId: ledger.id,
         metadata: {
           reason: redactReconciliationReason(
             reason,
             ledger.accountNumber,
             ledger.subAccount,
           ),
-          attemptId,
+          attemptId: candidate.id,
           paymentId: candidate.paymentId,
           bookingId: candidate.payment.bookingId,
           previousStatus: ledger.status,
