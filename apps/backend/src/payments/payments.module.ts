@@ -1,11 +1,13 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
+import { BookingsModule } from '../bookings/bookings.module.js';
 import { RefundsModule } from '../refunds/refunds.module.js';
 import { TicketsModule } from '../tickets/tickets.module.js';
 import { PaymentsController } from './payments.controller.js';
 import { PaymentMatchingService } from './payment-matching.service.js';
 import { PaymentSettlementService } from './payment-settlement.service.js';
 import { PaymentsService } from './payments.service.js';
+import { SepayBankPaymentService } from './sepay-bank-payment.service.js';
 import { SepayBankWebhookAuthGuard } from './sepay-bank-webhook-auth.guard.js';
 import { SepayBankWebhookController } from './sepay-bank-webhook.controller.js';
 import { SepayBankWebhookService } from './sepay-bank-webhook.service.js';
@@ -17,7 +19,7 @@ import { SepayBankQrProvider } from './providers/sepay/sepay-bank-qr.provider.js
 import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.js';
 
 @Module({
-  imports: [AuthModule, RefundsModule, TicketsModule],
+  imports: [AuthModule, BookingsModule, RefundsModule, TicketsModule],
   controllers: [
     PaymentsController,
     SepayIpnController,
@@ -32,12 +34,18 @@ import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.j
     SepayBankQrProvider,
     SepayBankWebhookAuthGuard,
     SepayBankWebhookService,
+    SepayBankPaymentService,
     SepayPaymentProvider,
     {
       provide: PAYMENT_CHECKOUT_PROVIDER,
       useExisting: SepayPaymentProvider,
     },
   ],
-  exports: [PaymentsService, PaymentMatchingService, PaymentSettlementService],
+  exports: [
+    PaymentsService,
+    PaymentMatchingService,
+    PaymentSettlementService,
+    SepayBankPaymentService,
+  ],
 })
 export class PaymentsModule {}

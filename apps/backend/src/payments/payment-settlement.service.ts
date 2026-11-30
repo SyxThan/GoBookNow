@@ -12,6 +12,7 @@ import {
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma/prisma.service.js';
 import { RefundService } from '../refunds/refund.service.js';
+import { lockBookingPaymentEntitlements } from './payment-entitlement-locks.js';
 import { recordPaymentReconciliation } from './payment-reconciliation.js';
 
 type SettlementTransactionClient = Pick<
@@ -41,6 +42,7 @@ export interface PaymentSettlementInput {
 
 export type PaymentSettlementReconciliationReason =
   | 'PAYMENT_NOT_PROCESSABLE'
+  | 'PAYMENT_ALREADY_ALLOCATED'
   | 'PAYMENT_BOOKING_MISMATCH'
   | 'FINANCIAL_SNAPSHOT_MISMATCH'
   | 'TRANSACTION_ID_CONFLICT'
@@ -99,6 +101,7 @@ const paymentSelect = {
   amount: true,
   currency: true,
   succeededAt: true,
+  appliedBankTransaction: { select: { id: true } },
   booking: {
     select: {
       id: true,
@@ -285,6 +288,13 @@ export class PaymentSettlementService {
       attempt.providerTransactionId === input.providerTransactionId;
     const paymentNeedsSuccess = payment.status === PaymentStatus.PENDING;
     const paymentAlreadySucceeded = payment.status === PaymentStatus.SUCCEEDED;
+
+    if (
+      payment.appliedBankTransaction ||
+      (paymentAlreadySucceeded && !attemptAlreadySucceeded)
+    ) {
+      return this.reconciliation(base, 'PAYMENT_ALREADY_ALLOCATED');
+    }
 
     if (
       (!attemptNeedsSuccess && !attemptAlreadySucceeded) ||
@@ -542,24 +552,11 @@ export class PaymentSettlementService {
       WHERE "id" = ${input.attemptId}::uuid
       FOR UPDATE
     `);
-    const reservationRows = await transaction.$queryRaw<LockedRow[]>(
-      Prisma.sql`
-        SELECT r."id"
-        FROM "reservations" r
-        INNER JOIN "booking_items" bi ON bi."id" = r."booking_item_id"
-        WHERE bi."booking_id" = ${input.bookingId}::uuid
-        ORDER BY r."id" ASC
-        FOR UPDATE
-      `,
-    );
-    await transaction.$queryRaw<LockedRow[]>(Prisma.sql`
-      SELECT "id" FROM "voucher_claims" WHERE "booking_id" = ${input.bookingId}::uuid FOR UPDATE
-    `);
-
     if (!bookingRows[0] || !paymentRows[0] || !attemptRows[0]) {
       throw new Error('Failed to lock payment settlement aggregate');
     }
-    return reservationRows.map(({ id }) => id);
+
+    return lockBookingPaymentEntitlements(transaction, input.bookingId);
   }
 
   private async getDatabaseNow(

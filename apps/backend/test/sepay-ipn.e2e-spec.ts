@@ -179,6 +179,7 @@ describe('SePay strict payment matching (e2e)', () => {
       amount: 250_000n,
       currency: 'VND',
       succeededAt: null as Date | null,
+      appliedBankTransaction: null,
       booking: {
         id: `booking-${suffix}`,
         status: BookingStatus.PENDING_PAYMENT,
@@ -208,7 +209,7 @@ describe('SePay strict payment matching (e2e)', () => {
   const transaction = {
     $queryRaw: vi.fn(() => {
       rawCall += 1;
-      const phase = (rawCall - 1) % 6;
+      const phase = (rawCall - 1) % 8;
       if (phase === 0) {
         return Promise.resolve([{ id: currentAttempt.payment.booking.id }]);
       }
@@ -216,14 +217,14 @@ describe('SePay strict payment matching (e2e)', () => {
         return Promise.resolve([{ id: currentAttempt.payment.id }]);
       }
       if (phase === 2) return Promise.resolve([{ id: currentAttempt.id }]);
-      if (phase === 3) {
+      if (phase === 5) {
         return Promise.resolve(
           currentAttempt.payment.booking.items.map(({ reservation }) => ({
             id: reservation.id,
           })),
         );
       }
-      if (phase === 4) return Promise.resolve([]); // optional VoucherClaim lock
+      if (phase < 7) return Promise.resolve([]);
       return Promise.resolve([{ now: new Date('2026-10-01T00:00:00.000Z') }]);
     }),
     paymentAttempt: {

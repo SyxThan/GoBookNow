@@ -808,7 +808,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M01 Domain và additive migration | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m01-domain-migration`, commit `5c4294d34b819399745827a2c35d0bdddec729bb`. [PR #51](https://github.com/SyxThan/GoBookNow/pull/51) đã merge vào `feat/sepay-bank-qr` tại `efda0a1dba60d8980c89cadb3a96280c44e84568`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46355821402), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46355821308)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46356271634), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46356271612)). |
 | M02 Backend Bank QR và PaymentAttempt | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m02-bank-qr-backend`, commit `a1c7ca03c6a2c9e7112c60688a94623c3c7a8e4e`. [PR #52](https://github.com/SyxThan/GoBookNow/pull/52) đã merge vào `feat/sepay-bank-qr` tại `ade9968f9d474f842bf7f6b87a261bbb2b644b76`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358438507), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358438462)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358949182), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358949123)). |
 | M03 Bank Transaction Webhook | [x] | Hoàn thành 2026-11-30. Commit `111fc23944a4763b815537c91463ccc9cdd87c30`, [PR #53](https://github.com/SyxThan/GoBookNow/pull/53), merge `444e355594f64b75f589239f581d22d5d7c66995`. CI module PASS và CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46378822592), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46378822529)). |
-| M04 Matching và confirmation | [ ] | Sau M02/M03, kiểm thử cạnh tranh với hold, expiration và Hosted Checkout. |
+| M04 Matching và confirmation | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m04-payment-matching`, từ `4f0f73f`. |
 | M05 Frontend QR checkout | [ ] | Sau khi có contract API, trạng thái và khả năng phục hồi attempt. |
 | M06 Refund và Admin | [ ] | Sau M04 và quyết định Refund MVP. |
 | M07 Reconciliation, monitoring và rollout | [ ] | Sau M03/M04, xác minh quyền API giao dịch. |
@@ -890,3 +890,12 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 - Việc provider Test Mode thực sự gửi tới HTTPS, ký lại timestamp khi retry và nhận ACK vẫn cần bằng chứng trước cutover. Các bước kiểm thử local dùng dữ liệu mô phỏng, không liên hệ SePay.
 
 M03 verification ngày 2026-11-30 đạt 434 unit, 127 integration và 290 HTTP E2E. Hai finding Unicode đã sửa và kiểm thử. SePay Test Mode qua HTTPS còn chờ xác minh trước cutover.
+
+### Kế hoạch kỹ thuật M04
+
+- Thêm dịch vụ matching Bank và xác nhận trên ledger đã lưu. Tái sử dụng phát hành Ticket trong transaction nếu có thể. Giữ webhook ingest bền vững trước bước xử lý, lỗi xác nhận cho phép retry cùng receipt.
+- Khóa aggregate, Slot theo ID và Voucher trước khi lấy thời gian DB quyết định. Kiểm tra method, tài khoản snapshot, chiều, reference, amount, trạng thái Booking/Reservation, expiry, capacity và quota. Ghi ngoại lệ vào ledger để đối soát.
+- Gateway và Bank chọn một giao dịch thắng dưới khóa Payment. Sửa Gateway từ chối ghi thành công cho attempt thứ hai khi Payment đã được giao dịch khác xác nhận.
+- Test synthetic webhook xuyên luồng, duplicate/concurrent contenders, sai reference/account/amount, expiry và cấp chỗ lại, rollback khi phát hành vé lỗi, giữ Hosted IPN. Không thêm schema nếu domain hiện có đáp ứng. Rollback tắt tạo QR mới, giữ receiver và ledger.
+
+M04 local verification ngày 2026-11-30 đạt backend unit 437/437, PostgreSQL integration 135/135 và HTTP E2E 290/290. Backend lint/typecheck/build, secret scan và diff check đạt. Security/Architecture review không còn finding nghiêm trọng. Test bao gồm Slot expiry race, hai kênh tranh xác nhận và rollback Ticket.

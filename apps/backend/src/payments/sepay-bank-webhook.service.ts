@@ -7,6 +7,10 @@ import {
   Prisma,
 } from '../generated/prisma/client.js';
 import { logger } from '../observability/logger.js';
+import {
+  lockBankTransaction,
+  SepayBankPaymentService,
+} from './sepay-bank-payment.service.js';
 import type { SepayBankTransaction } from './sepay-bank-transaction.normalizer.js';
 
 type IntakeResult = {
@@ -16,7 +20,10 @@ type IntakeResult = {
 
 @Injectable()
 export class SepayBankWebhookService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly payments: SepayBankPaymentService,
+  ) {}
 
   async ingest(event: SepayBankTransaction): Promise<void> {
     const identity = {
@@ -60,6 +67,7 @@ export class SepayBankWebhookService {
 
         // The first assertion remains canonical. Old rows without a fingerprint
         // also need review because their exact delivery cannot be verified.
+        await lockBankTransaction(transaction, bankTransactionId);
         const conflict =
           await transaction.paymentProviderTransactionConflict.createMany({
             data: {
@@ -86,5 +94,8 @@ export class SepayBankWebhookService {
       `payment.bank_webhook.${result.outcome}`,
       { bankTransactionId: result.bankTransactionId },
     );
+
+    // The ledger commit survives processing failure. Exact replay resumes RECEIVED work.
+    await this.payments.processTransaction(result.bankTransactionId);
   }
 }
