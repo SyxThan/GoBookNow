@@ -800,7 +800,7 @@ tiền) trước khi bắt đầu migration.
 
 ## 16. Tiến độ theo module
 
-Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh baseline được ghi trong [báo cáo audit M00](SEPAY_BANK_QR_AUDIT.md).
+Cập nhật 2026-12-01 bởi Codex. Bằng chứng kỹ thuật và lệnh baseline được ghi trong [báo cáo audit M00](SEPAY_BANK_QR_AUDIT.md).
 
 | Module | Trạng thái | Branch / bằng chứng |
 | --- | --- | --- |
@@ -810,7 +810,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M03 Bank Transaction Webhook | [x] | Hoàn thành 2026-11-30. Commit `111fc23944a4763b815537c91463ccc9cdd87c30`, [PR #53](https://github.com/SyxThan/GoBookNow/pull/53), merge `444e355594f64b75f589239f581d22d5d7c66995`. CI module PASS và CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46378822592), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46378822529)). |
 | M04 Matching và confirmation | [x] | Hoàn thành 2026-11-30. Commit `e2ba026488545696a024b436364874ef0ab0ca48`, [PR #54](https://github.com/SyxThan/GoBookNow/pull/54), merge `1127ee9254addc4a4511d146168ee02a24c85f3c`. CI module PASS, CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46382147078), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46382147141)). |
 | M05 Frontend QR checkout | [x] | Commit `9197cce`, visual fix `a489b5b`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55), merge `27b04bba662d297245dfbb5195c217cafc852feb`. CI module và tích hợp PASS ([Quality](https://github.com/SyxThan/GoBookNow/actions/runs/46432583406), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46432583333), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46432583221)). |
-| M06 Refund và Admin | [ ] | Sau M04 và quyết định Refund MVP. |
+| M06 Refund và Admin | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m06-refund-admin`, từ `94129b0`. Backend commit `14a328765188d97196d9590ca94e495f7a64ce33`; local functional checks đạt, đang xác minh visual và CI. |
 | M07 Reconciliation, monitoring và rollout | [ ] | Sau M03/M04, xác minh quyền API giao dịch. |
 | M08 Final verification và bàn giao | [ ] | Sau các module đã tích hợp. |
 
@@ -911,12 +911,31 @@ M05 local verification ngày 2026-11-30 đạt frontend unit 113/113 và targete
 
 M05 browser verification đạt 16/16 legacy journey và Bank QR desktop 2/2 + mobile 2/2, gồm accessibility, QR snapshot, reload, signed webhook và late-support. Khởi động Windows có hai lần timeout trước test, rerun debug thành công. Visual CI chờ kiểm tra trên PR.
 
-### Cổng CI M05 đang chờ
+### Cổng CI M05 — lịch sử đã đóng
 
 Commit implementation `9197cce8d82e482aa0470b376dd55bb6578bfd06`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55). Quality và PostgreSQL PASS, browser journeys PASS ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133025)). Visual FAIL 72 ca ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133226)), gồm khác biệt ảnh và heading/route lỗi ở nhiều trang ngoài thanh toán. Lỗi startup Windows đã được khắc phục, suite nay chạy tới assertions.
 
-[!] M05 chưa merge và chưa hoàn thành. Chờ quyết định phạm vi cập nhật visual toàn dự án hoặc chỉ phần thanh toán. M06–M08 chưa bắt đầu. SePay Test Mode qua HTTPS và quyền API đối soát vẫn cần xác minh trước cutover.
+Tại thời điểm CI lỗi, M05 bị chặn và M06–M08 chưa bắt đầu. Blocker visual đã được đóng bằng bản sửa và kết quả CI bên dưới. SePay Test Mode qua HTTPS và quyền API đối soát vẫn cần xác minh trước cutover.
 
 Visual CI repair ngày 2026-11-30 sửa fixture Booking/heading cũ, camera deterministic và thời gian cố định. Review 84 ảnh thay đổi, cập nhật baseline theo UI hiện hành, giữ tolerance 100 pixel và toàn bộ assertion/axe. Full compare local Windows đạt 184/184 sau cập nhật (không dùng update-snapshots ở lượt xác minh). Một lỗi ERR_NO_BUFFER_SPACE trước navigation ở lượt update đã được chạy lại và đạt.
 
 Đóng M05 sau CI tích hợp đạt. Blocker visual phía trên đã được giải quyết bằng fixture và baseline đã review, full local compare 184/184.
+
+### Kế hoạch kỹ thuật M06
+
+- Migration additive thêm phê duyệt, bằng chứng chuyển khoản và actor cho Refund. Khoản Bank chưa phân bổ có nghĩa vụ hoàn riêng gắn ledger, giới hạn theo tiền nhận, khóa ledger và ngăn cùng khoản thu đi qua hai luồng hoàn.
+- Admin xem giao dịch chưa khớp/sai số tiền/muộn, hồ sơ xung đột, match thủ công có lý do và đánh dấu xử lý có audit. Manual matching tái sử dụng các invariant M04 và khóa transaction; không khôi phục Booking hết hạn.
+- Admin duyệt Refund rồi ghi nhận thực chuyển với reference/evidence. Phê duyệt giữ trạng thái pending, hoàn thành chỉ sau chứng từ. Audit ghi cùng transaction và giới hạn tổng hoàn dưới khóa Payment hoặc ledger nguồn.
+- UI Admin có bảng lọc, chi tiết và thao tác có validation; API dùng ADMIN guard và dữ liệu tài khoản đã che. Test role/idempotency/cap/refund-match race/audit rollback và regression legacy. Rollback giữ schema và bằng chứng, tắt thao tác mới nếu cần; không có payout tự động.
+
+### Kiểm thử và review M06 — 2026-12-01
+
+- Backend `lint`, `typecheck`, `build` đạt; `pnpm --filter backend test` đạt 437/437. Full PostgreSQL `test:integration` đạt 147/147 trên DB test riêng, gồm 6 ca Admin Bank, 5 ca Admin Refund và 2 ca populated migration. HTTP `test:e2e` đạt 291/291 trên DB test khác.
+- Migration 26 áp sạch và schema diff không khác biệt. Test populated upgrade giữ nguyên Refund lịch sử đã thành công, chặn ghi thành công mới thiếu bằng chứng. Không sửa migration lịch sử.
+- Admin `lint`, `typecheck`, `build` đạt và `test` đạt 8/8. Đã thêm 20 ca visual/axe cho 5 trạng thái tài chính trên 4 viewport; kết quả browser và CI đang chờ.
+- Review đã sửa hai finding: provider delivery xung đột phải chặn match/hoàn tiền, và reference chứa số tài khoản phải được che cả khi nằm trong chuỗi dài. Test xác nhận rollback request/approval/completion khi ghi audit lỗi, retry cùng chứng từ, cumulative cap và race match/refund dưới cùng khóa ledger. Review cuối chưa còn finding cao/nghiêm trọng.
+- Branch `feat/sepay-bank-qr-m06-refund-admin`; commit/PR/CI sẽ ghi khi có kết quả. M06 vẫn `[~]` đến khi CI module và CI tích hợp đạt. Kiểm thử local dùng fixture synthetic, không có giao dịch thật.
+
+M06 browser ngày 2026-12-01 đạt legacy journey 16/16, Bank QR 4/4 và Admin finance 2/2 trên desktop/mobile. Admin journey gửi webhook HMAC synthetic vào Nest thật, lọc/đọc giao dịch tài khoản đã che, tạo hoàn một phần, duyệt giữ PENDING, thử quyền CUSTOMER nhận 403, nhập chứng từ và kiểm tra SUCCEEDED cùng ba audit row trong PostgreSQL. Workflow E2E đã thêm suite Admin finance và artifacts riêng. Visual comparison đang chạy; chưa có kết quả CI cho M06.
+
+Scoped visual/axe Admin đạt 68/68, thêm 20 baseline tài chính cho 5 trang trên 4 viewport; ảnh cũ thay đổi theo điều hướng tài chính và Attempt ID. Đã review ảnh tài khoản che, biểu mẫu duyệt và chứng từ, desktop/mobile không tràn nội dung. Full visual compare 204 ca và CI chờ kết quả. Typecheck frontend và typed lint backend bản cuối đạt. Secret scan đạt, không có runtime env hoặc dữ liệu tài khoản thật trong commit.

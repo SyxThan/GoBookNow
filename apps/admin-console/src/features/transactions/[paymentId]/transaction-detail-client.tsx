@@ -7,6 +7,7 @@ import {
   getTransaction,
   type TransactionDetail,
 } from "@/lib/admin-transactions";
+import { refundHref } from "@/features/finance/finance-ui";
 
 const date = (value: string | null) =>
   value ? new Date(value).toLocaleString("vi-VN") : "—";
@@ -132,6 +133,9 @@ export default function TransactionDetailClient({
                       Reference: {item.merchantReference} · Provider ID:{" "}
                       {item.providerTransactionId || "—"}
                     </p>
+                    <p className="mt-1 break-all text-sm text-muted">
+                      Attempt ID: {item.id}
+                    </p>
                     <p className="mt-1 text-sm text-muted">
                       Created: {date(item.createdAt)} · Succeeded:{" "}
                       {date(item.succeededAt)} · Failed: {date(item.failedAt)}
@@ -170,6 +174,14 @@ export default function TransactionDetailClient({
                       {date(item.succeededAt)} · Cancelled:{" "}
                       {date(item.cancelledAt)}
                     </p>
+                    {item.status === "PENDING" && (
+                      <Link
+                        href={refundHref(item.id, "PAYMENT")}
+                        className="mt-2 inline-block text-sm text-info underline"
+                      >
+                        Xem yêu cầu hoàn tiền
+                      </Link>
+                    )}
                   </article>
                 ))}
               </div>

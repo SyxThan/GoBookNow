@@ -68,3 +68,25 @@ Checkout và trang theo dõi Booking đọc attempt Bank QR hiện có từ back
 Response Payment có thể có `bankQrReviewRequired: true` cho giao dịch Bank liên kết đúng tài khoản và cần xử lý muộn hoặc sai số tiền. Trường này chỉ phục vụ hướng dẫn hỗ trợ. Backend vẫn quyết định trạng thái Payment và Booking. Payment status dùng `Cache-Control: private, no-store`.
 
 QR hiển thị số tiền và nội dung từ snapshot, có nút sao chép. Countdown dùng serverTime với đồng hồ monotonic, poll mỗi 2,5 giây khi hiển thị, giới hạn khoảng hai phút sau hạn hoặc lúc mở trang. Trang kết quả và liên kết hỗ trợ giữ khả năng tra cứu khoản đến muộn sau tải lại.
+
+## Admin reconciliation và Refund M06
+
+Tất cả endpoint bên dưới yêu cầu ADMIN, dùng danh tính từ access token để ghi audit. Trường amount là chuỗi số nguyên VND. Tài khoản trên màn hình điều tra được che, dữ kiện giao dịch gốc và hồ sơ xung đột được giữ nguyên.
+
+| Request | Chức năng |
+| --- | --- |
+| `GET /admin/bank-transactions` | Danh sách theo page/limit/status/search. |
+| `GET /admin/bank-transactions/:id` | Chi tiết giao dịch, xung đột, audit và nghĩa vụ hoàn. |
+| `POST /admin/bank-transactions/:id/match` | Body `{attemptId, reason}`, kiểm tra và xác nhận theo M04 dưới khóa. |
+| `POST /admin/bank-transactions/:id/resolve` | Body `{reason}`, ghi nhận disposition trong audit, giữ lịch sử tiền và trạng thái tài chính. |
+| `POST /admin/bank-transactions/:id/refunds` | Tạo nghĩa vụ hoàn tiền Bank chưa phân bổ, body `{amount, reasonNote?}`, bắt buộc Idempotency-Key. |
+| `GET /admin/refunds` | Danh sách theo source `PAYMENT` hoặc `BANK_TRANSACTION`. |
+| `GET /admin/refunds/:id` | Chi tiết theo source, trạng thái, actor và bằng chứng. |
+| `POST /admin/refunds/:id/approve` | Phê duyệt nghĩa vụ, giữ PENDING. |
+| `POST /admin/refunds/:id/complete` | Ghi nhận chuyển tiền thủ công với transferReference và evidenceNote, sau phê duyệt. |
+
+Khoản Bank đã áp dụng vào Payment chỉ có thể đi qua Refund của Payment. Khoản chưa áp dụng dùng BankRefund, giữ tổng pending và succeeded trong số tiền nhận. Matching và hoàn tiền cùng khóa ledger để ngăn dùng một khoản thu hai lần. Giao dịch không đủ điều kiện hoặc Booking hết hạn được đưa vào đối soát.
+
+`complete` bắt buộc `transferReference`, `evidenceNote` là tùy chọn. Bằng chứng và người ghi nhận được giữ nguyên khi retry; khác bằng chứng trả 409. Hệ thống không thực hiện chuyển tiền. Một Admin có thể thực hiện cả hai bước; hai bước là hai thao tác riêng. Operator đối chiếu số tiền thực chuyển và các nghĩa vụ được gộp trước khi ghi nhận, vì mã chuyển khoản không bị giới hạn unique giữa các Refund.
+
+Hồ sơ provider cùng ID nhưng khác dữ kiện chặn match và hoàn tiền, kể cả khi Refund đã được duyệt. `resolve` chỉ ghi kết luận điều tra, không bỏ chặn xung đột tài chính và không sửa dữ kiện gốc. MVP chưa có chính sách adjudication cho phép chọn dữ kiện nào thắng. Bản ghi lịch sử SUCCEEDED trước migration được giữ nguyên với bằng chứng null; không được tự bịa chứng từ để backfill.

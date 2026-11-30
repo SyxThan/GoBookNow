@@ -63,9 +63,12 @@ describe('Admin Transactions (e2e, PostgreSQL)', () => {
     }
     for (const [index, status, amount] of [[0, RefundStatus.SUCCEEDED, 25_000n],
       [1, RefundStatus.SUCCEEDED, 15_000n], [2, RefundStatus.PENDING, 10_000n]] as const) {
+      const successAt = status === RefundStatus.SUCCEEDED ? new Date() : null;
       await prisma.refund.create({ data: { paymentId, idempotencyKey: `admin-tx-${run}-${index}`,
         status, kind: RefundKind.PARTIAL, reason: RefundReason.MANUAL_ADJUSTMENT,
-        amount, currency: 'VND', succeededAt: status === RefundStatus.SUCCEEDED ? new Date() : null } });
+        amount, currency: 'VND', succeededAt: successAt,
+        ...(successAt && { approvedAt: successAt, approvedByUserId: adminId,
+          executedByUserId: adminId, transferReference: `fixture-admin-tx-${run}-${index}` }) } });
     }
     await createPayment(PaymentStatus.PENDING, 70_000n);
   });

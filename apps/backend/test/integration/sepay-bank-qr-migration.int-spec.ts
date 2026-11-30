@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { assertIntegrationDatabase } from './helpers/test-environment.js';
 
 const bankQrMigration = '20261130000000_sepay_bank_qr';
+const refundAuditMigration = '20261130020000_manual_refund_audit';
 const amount = '250000';
 const expiresAt = new Date('2026-12-01T00:10:00.000Z');
 const succeededAt = new Date('2026-12-01T00:03:00.000Z');
@@ -364,6 +365,91 @@ describe('SePay Bank QR populated schema upgrade', () => {
         {
           id: bankTransaction.id,
           matched_attempt_id: bankAttempt.id,
+        },
+      ]);
+    });
+  });
+});
+
+describe('Manual refund populated schema upgrade', () => {
+  it('preserves historical refunds and requires evidence for new success writes', async () => {
+    await withScratchDatabase(async (db) => {
+      const history = (
+        await readdir('prisma/migrations', { withFileTypes: true })
+      )
+        .filter(
+          (entry) => entry.isDirectory() && entry.name < refundAuditMigration,
+        )
+        .map((entry) => entry.name)
+        .sort();
+      for (const name of history) await db.query(await migrationSql(name));
+
+      const { paidPayment } = await seedLegacyPayments(db);
+      const actor = (
+        await db.query<{ id: string }>(
+          `SELECT customer_id AS id FROM bookings
+         WHERE id = (SELECT booking_id FROM payments WHERE id = $1)`,
+          [paidPayment],
+        )
+      ).rows[0]!.id;
+      const legacy = randomUUID();
+      const pending = randomUUID();
+      await db.query(
+        `INSERT INTO refunds (id, payment_id, idempotency_key, status, kind,
+                              reason, amount, currency, succeeded_at, updated_at)
+         VALUES ($1, $3, 'historical-success', 'SUCCEEDED', 'PARTIAL',
+                 'MANUAL_ADJUSTMENT', 50000, 'VND', $4, NOW()),
+                ($2, $3, 'historical-pending', 'PENDING', 'PARTIAL',
+                 'MANUAL_ADJUSTMENT', 75000, 'VND', NULL, NOW())`,
+        [legacy, pending, paidPayment, succeededAt],
+      );
+      const original = await db.query('SELECT * FROM refunds ORDER BY id');
+      await db.query(await migrationSql(refundAuditMigration));
+
+      expect(
+        (await db.query('SELECT * FROM refunds ORDER BY id')).rows,
+      ).toEqual(
+        original.rows.map((row) => ({
+          ...row,
+          approved_at: null,
+          approved_by_user_id: null,
+          executed_by_user_id: null,
+          transfer_reference: null,
+          evidence_note: null,
+        })),
+      );
+      const check = {
+        code: '23514',
+        constraint: 'refunds_manual_transfer_evidence_check',
+      };
+      await expect(
+        db.query(
+          `UPDATE refunds SET status = 'SUCCEEDED', succeeded_at = NOW() WHERE id = $1`,
+          [pending],
+        ),
+      ).rejects.toMatchObject(check);
+      await expect(
+        db.query(
+          `UPDATE refunds SET transfer_reference = 'replace-history' WHERE id = $1`,
+          [legacy],
+        ),
+      ).rejects.toMatchObject(check);
+      await db.query(
+        `UPDATE refunds SET approved_at = $2, approved_by_user_id = $3 WHERE id = $1`,
+        [pending, succeededAt, actor],
+      );
+      const recorded = await db.query(
+        `UPDATE refunds SET status = 'SUCCEEDED', succeeded_at = $2,
+          executed_by_user_id = $3, transfer_reference = 'fixture-proof'
+         WHERE id = $1 RETURNING status, approved_at, succeeded_at, transfer_reference`,
+        [pending, succeededAt, actor],
+      );
+      expect(recorded.rows).toEqual([
+        {
+          status: 'SUCCEEDED',
+          approved_at: succeededAt,
+          succeeded_at: succeededAt,
+          transfer_reference: 'fixture-proof',
         },
       ]);
     });
