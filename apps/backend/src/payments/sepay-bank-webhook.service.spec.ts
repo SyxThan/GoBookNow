@@ -1,6 +1,7 @@
 import type { PrismaService } from '../database/prisma/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { logger } from '../observability/logger.js';
+import type { SepayBankPaymentService } from './sepay-bank-payment.service.js';
 import type { SepayBankTransaction } from './sepay-bank-transaction.normalizer.js';
 import { SepayBankWebhookService } from './sepay-bank-webhook.service.js';
 
@@ -30,6 +31,7 @@ function setup({
   conflictInsertCount?: number;
 } = {}) {
   const transaction = {
+    $queryRaw: vi.fn().mockResolvedValue([{ id: bankTransactionId }]),
     paymentProviderTransaction: {
       createMany: vi.fn().mockResolvedValue({ count: initialInsertCount }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({
@@ -48,10 +50,15 @@ function setup({
   const prisma = {
     $transaction: databaseTransaction,
   } as unknown as PrismaService;
+  const processTransaction = vi
+    .fn<() => Promise<void>>()
+    .mockResolvedValue(undefined);
+  const payments = { processTransaction } as unknown as SepayBankPaymentService;
   return {
-    service: new SepayBankWebhookService(prisma),
+    service: new SepayBankWebhookService(prisma, payments),
     transaction,
     databaseTransaction,
+    processTransaction,
     emit: vi.spyOn(logger, 'emit').mockImplementation(() => undefined),
   };
 }
@@ -106,14 +113,17 @@ describe('SepayBankWebhookService', () => {
     },
   );
 
-  it('recognizes an exact replay without creating a conflict', async () => {
-    const { service, transaction, emit } = setup({ initialInsertCount: 0 });
+  it('recognizes an exact replay and resumes processing without a conflict', async () => {
+    const { service, transaction, emit, processTransaction } = setup({
+      initialInsertCount: 0,
+    });
 
     await service.ingest(event);
 
     expect(
       transaction.paymentProviderTransactionConflict.createMany,
     ).not.toHaveBeenCalled();
+    expect(processTransaction).toHaveBeenCalledWith(bankTransactionId);
     expect(emit).toHaveBeenCalledWith(
       'info',
       'payment.bank_webhook.duplicate',
@@ -141,6 +151,10 @@ describe('SepayBankWebhookService', () => {
         },
         skipDuplicates: true,
       });
+      expect(transaction.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        transaction.paymentProviderTransactionConflict.createMany.mock
+          .invocationCallOrder[0]!,
+      );
       expect(emit).toHaveBeenCalledWith(
         'warn',
         'payment.bank_webhook.conflict',
@@ -179,8 +193,14 @@ describe('SepayBankWebhookService', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
-  it('propagates a commit failure without reporting a successful ingestion', async () => {
-    const { service, transaction, databaseTransaction, emit } = setup();
+  it('propagates a commit failure without reporting or processing ingestion', async () => {
+    const {
+      service,
+      transaction,
+      databaseTransaction,
+      emit,
+      processTransaction,
+    } = setup();
     const failure = new Error('Database commit failed');
     databaseTransaction.mockImplementationOnce(async (work) => {
       await work(transaction);
@@ -189,5 +209,16 @@ describe('SepayBankWebhookService', () => {
 
     await expect(service.ingest(event)).rejects.toBe(failure);
     expect(emit).not.toHaveBeenCalled();
+    expect(processTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not finish the webhook when processing fails after ledger commit', async () => {
+    const { service, databaseTransaction, processTransaction } = setup();
+    const failure = new Error('Settlement failed');
+    processTransaction.mockRejectedValueOnce(failure);
+
+    await expect(service.ingest(event)).rejects.toBe(failure);
+    expect(databaseTransaction).toHaveBeenCalledOnce();
+    expect(processTransaction).toHaveBeenCalledWith(bankTransactionId);
   });
 });

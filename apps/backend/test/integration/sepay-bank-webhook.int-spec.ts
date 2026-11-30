@@ -106,7 +106,7 @@ describe('SePay Bank Transaction Webhook integration', () => {
       where: { provider: 'SEPAY', providerTransactionId: longId },
     });
     expect(row).toMatchObject({
-      status: 'RECEIVED',
+      status: 'UNMATCHED',
       direction: 'IN',
       bankCode: 'TPBank',
       accountNumber,
@@ -316,7 +316,7 @@ describe('SePay Bank Transaction Webhook integration', () => {
     expect(await prisma.paymentProviderTransaction.count()).toBe(1);
   });
 
-  it('records a valid Bank QR receipt without confirming the Booking or issuing a Ticket', async () => {
+  it('does not reapply the same valid Bank QR receipt', async () => {
     const { app, fixtures, prisma } = context();
     vi.stubEnv('SEPAY_BANK_QR_ENABLED', 'true');
     vi.stubEnv('SEPAY_BANK_QR_ACCOUNT_NUMBER', accountNumber);
@@ -326,7 +326,6 @@ describe('SePay Bank Transaction Webhook integration', () => {
     const checkout = await app
       .get(PaymentsService)
       .initiateBankQr(scenario.customer.id, booking.id);
-    const before = await fixtures.loadBooking(booking.id);
     const transactedAtInVietnam = new Date(Date.now() + 7 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 19)
@@ -342,10 +341,15 @@ describe('SePay Bank Transaction Webhook integration', () => {
     );
 
     await signed(body).expect(201, { success: true });
+    const confirmed = await fixtures.loadBooking(booking.id);
+    expect(confirmed).toMatchObject({
+      status: 'CONFIRMED',
+      payment: { status: 'SUCCEEDED' },
+    });
     await signed(body).expect(201, { success: true });
     expect(await prisma.paymentProviderTransaction.count()).toBe(1);
-    expect(await fixtures.loadBooking(booking.id)).toEqual(before);
-    expect(await prisma.ticket.count()).toBe(0);
+    expect(await fixtures.loadBooking(booking.id)).toEqual(confirmed);
+    expect(await prisma.ticket.count()).toBe(1);
     expect(await prisma.refund.count()).toBe(0);
   });
 });

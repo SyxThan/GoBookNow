@@ -259,7 +259,7 @@ export class BookingsService {
       (sum, { snapshot }) => sum + snapshot.subtotalAmount,
       0n,
     );
-    // New holds lock Slots -> Services -> Voucher; settlement/expiry never lock Voucher.
+    // Holds lock Slots -> Services -> Voucher; settlement also locks Slots before Voucher.
     const voucherApplication = voucherCode
       ? await this.vouchers.lockAndValidate(
           transaction,
