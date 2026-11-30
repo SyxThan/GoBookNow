@@ -19,13 +19,24 @@ Response Bank QR sử dụng `method: "BANK_QR"` tại route riêng. Amount là 
 | `method` | `BANK_QR` | `PaymentAttempt.method` |
 | `amount`, `currency` | Chuỗi thập phân nguyên dương, `VND` | Snapshot attempt từ tổng Booking đã xác thực ở backend |
 | `bankAccount` | `{ bankCode, accountNumber, accountName }`, các trường là chuỗi | Snapshot lúc tạo attempt |
-| `transferContent` | Chuỗi | Reference duy nhất của attempt, dịch vụ tạo theo tài khoản chính TPBank |
+| `transferContent` | Chuỗi `GBQ` + 20 ký tự hex viết hoa | Reference duy nhất của attempt, dịch vụ tạo theo tài khoản chính TPBank |
 | `qrUrl` | Chuỗi URL | Dựng từ snapshot và nội dung chuyển khoản |
 | `expiresAt`, `serverTime` | Chuỗi ngày giờ | Hạn Booking/Reservation và thời gian backend lấy sau khóa |
 
 Yêu cầu khởi tạo lại trong thời hạn trả cùng attempt Bank QR. Khi một attempt đang còn hiệu lực, chỉ cung cấp luồng tiếp tục đúng phương thức đó. Backend chọn phương thức tạo mới qua feature flag. Kể cả khi tắt flag, Hosted Checkout không được lấy Bank QR attempt để tạo form hoặc tạo Hosted attempt song song. Backend tiếp tục cho đọc Bank QR attempt hiện có và xử lý giao dịch đã gửi tới. Kiểm tra quyền sở hữu, Booking `PENDING_PAYMENT`, các Reservation `HELD` còn hạn và amount dương trước khi trả QR. Giữ lỗi chuẩn của service khi Booking không thể thanh toán. M02 xác định mã lỗi riêng cho thiếu attempt, Bank QR tắt và có attempt thuộc phương thức khác để UI tiếp tục đúng luồng.
 
 UI chỉ chuyển sang đã thanh toán khi backend xác nhận Payment thành công và Booking đã được xác nhận. Các ngoại lệ tiền vào hiển thị thông tin hỗ trợ dành cho chủ sở hữu qua API status. Các chi tiết giao dịch chưa khớp và công cụ phân bổ thuộc Admin.
+
+M02 đọc `SEPAY_BANK_QR_ENABLED` ở backend, mặc định tắt. Khi thử bằng fixture, cấu hình `SEPAY_BANK_QR_ACCOUNT_NUMBER` và `SEPAY_BANK_QR_ACCOUNT_NAME` trong môi trường test. Tài khoản chính dùng bank code `TPBank` và URL `https://vietqr.app/img`. Response chứa dữ liệu thanh toán cho chính chủ Booking và gửi `Cache-Control: private, no-store`. `GET` đọc snapshot không phụ thuộc cấu hình tài khoản hiện hành. Giữ cờ tạo QR tắt ở môi trường khách hàng cho tới khi receiver, matching và rollout qua kiểm thử. [VietQR động](https://developer.sepay.vn/vi/tien-ich-khac/tao-qr-code)
+
+| HTTP và code | Điều kiện |
+| --- | --- |
+| `404 BANK_QR_ATTEMPT_NOT_FOUND` | GET chưa có Bank QR attempt đang chờ thanh toán hoặc attempt đã quá hạn. |
+| `409 BANK_QR_DISABLED` | POST Bank QR cần tạo attempt mới trong khi cờ đang tắt. Attempt Bank QR còn hiệu lực vẫn có thể được đọc hoặc tiếp tục. |
+| `409 HOSTED_CHECKOUT_ACTIVE` | POST Bank QR khi Booking đã có Hosted Checkout attempt còn hiệu lực. |
+| `409 BANK_QR_ACTIVE` | POST Hosted Checkout khi Booking đã có Bank QR attempt còn hiệu lực. |
+| `409 BANK_QR_REQUIRED` | POST Hosted Checkout cần tạo attempt mới khi cờ Bank QR đang bật. |
+| `503 INTERNAL_SERVER_ERROR` | Thiếu hoặc sai cấu hình tài khoản lúc tạo Bank QR mới. Bộ lọc lỗi che mã nội bộ `BANK_QR_CONFIGURATION_INVALID`. Transaction không tạo Payment hoặc attempt. |
 
 ## Bank Transaction Webhook
 
