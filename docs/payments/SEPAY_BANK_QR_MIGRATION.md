@@ -804,7 +804,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 
 | Module | Trạng thái | Branch / bằng chứng |
 | --- | --- | --- |
-| M00 Audit repository | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m00-audit`, baseline `4fcd748b3db393b5e233c61b2520457dfffcc81e`. CI Bank QR NOT VERIFIED. |
+| M00 Audit repository | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m00-audit`, commit `9f36ee908038cb1083e89283bc2fe8500666e058`. [PR #50](https://github.com/SyxThan/GoBookNow/pull/50) đã merge vào `feat/sepay-bank-qr` tại `b3e50b20789351bff3da15a11434cd038849d705`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353303714), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353303759)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353783394), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353783410)). |
 | M01 Domain và additive migration | [ ] | Sau cổng M00, gồm kiểm thử nâng cấp với dữ liệu Hosted Checkout cũ. |
 | M02 Backend Bank QR và PaymentAttempt | [ ] | Sau M01 và xác nhận loại tài khoản/QR. |
 | M03 Bank Transaction Webhook | [ ] | Sau M01 và xác nhận auth, ACK và fixture sandbox của cấu hình thực tế. |
@@ -820,7 +820,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 - [x] 0.10 baseline local với PostgreSQL/Redis riêng. Đạt 480 unit, 110 integration, 290 HTTP E2E, 16 browser journeys và 2 test proxy. Build, lint, typecheck và secret scan đạt. Xem lệnh và lần chạy lại trong báo cáo M00.
 - [x] 0.11 sơ đồ Hosted Checkout và invariant được ghi trong audit.
 - [~] 0.12 quyết định có ảnh hưởng thiết kế đã ghi bên dưới. Cấu hình mã thanh toán, vận hành sandbox và API đối soát cần xác minh trong module liên quan.
-- [ ] Commit, push, PR, CI module rồi CI tích hợp.
+- [x] Commit, push, PR và CI module đạt. PR đã merge và CI tích hợp đạt.
 
 ### Quyết định và blocker M00
 
@@ -837,3 +837,4 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | --- | --- | --- |
 | 2026-11-30 | Codex | Đọc tài liệu gốc, tạo worktree riêng, xác minh baseline qua A–E, ghi rủi ro và cổng nghiệp vụ. |
 | 2026-11-30 | Người dùng | Chốt một tài khoản chính TPBank cho GoBookNow, HMAC-SHA256 trong Test Mode và Refund thủ công có audit. |
+| 2026-11-30 | Codex | Đóng M00 sau PR #50 và CI tích hợp. Ghi các yêu cầu từ Architecture/Security/QA review trong audit. |
