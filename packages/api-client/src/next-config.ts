@@ -18,7 +18,8 @@ export function createPortalConfig(kind: "customer" | "vendor" | "admin") {
     "script-src 'self' 'unsafe-inline'" +
       (process.env.NODE_ENV !== "production" ? " 'unsafe-eval'" : ""),
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://res.cloudinary.com",
+    "img-src 'self' data: blob: https://res.cloudinary.com" +
+      (kind === "customer" ? " https://vietqr.app" : ""),
     "font-src 'self' data:",
     `connect-src 'self' ${apiOrigin} ${sentryOrigin}`,
     "form-action 'self' https://pay-sandbox.sepay.vn https://pay.sepay.vn",
@@ -28,7 +29,8 @@ export function createPortalConfig(kind: "customer" | "vendor" | "admin") {
   ].join("; ");
   const config: NextConfig = {
     poweredByHeader: false,
-    output: "standalone",
+    output:
+      process.env.GOBOOK_NEXT_WORKSPACE_SERVER === "1" ? undefined : "standalone",
     outputFileTracingRoot: fileURLToPath(new URL("../../../", import.meta.url)),
     transpilePackages: ["@gobook/ui", "@gobook/api-client", "@gobook/auth"],
     env: { NEXT_PUBLIC_PORTAL_KIND: kind },

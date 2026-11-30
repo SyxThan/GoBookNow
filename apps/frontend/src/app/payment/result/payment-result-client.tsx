@@ -60,7 +60,7 @@ export function PaymentResultClient() {
   }, []);
 
   const paymentQuery = useQuery({
-    queryKey: ["payment-result", paymentId],
+    queryKey: ["payment-result", paymentId, accessToken],
     queryFn: ({ signal }) =>
       getPaymentResult(paymentId, accessToken, setAccessToken, signal),
     enabled: Boolean(paymentId),
@@ -144,6 +144,21 @@ export function PaymentResultClient() {
         <p className="eyebrow mt-7">Hoàn tất</p>
         <h1 className="mt-3 text-3xl font-bold">Thanh toán thành công</h1>
         <p className="mt-4 text-ink">Đặt chỗ của bạn đã được xác nhận.</p>
+        {details}
+        <ResultActions bookingId={payment.booking.id} />
+      </ResultShell>
+    );
+  }
+
+  if (payment.bankQrReviewRequired) {
+    return (
+      <ResultShell>
+        <StatusIcon tone="error">!</StatusIcon>
+        <h1 className="mt-3 text-3xl font-bold">Cần hỗ trợ thanh toán</h1>
+        <p className="mt-4 text-ink">
+          GoBookNow cần đối soát giao dịch. Hãy giữ biên lai và kiểm tra chi
+          tiết đơn trước khi chuyển thêm tiền.
+        </p>
         {details}
         <ResultActions bookingId={payment.booking.id} />
       </ResultShell>

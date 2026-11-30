@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingStatus, PaymentStatus } from '../../generated/prisma/client.js';
 
 export class PaymentResultBookingDto {
@@ -32,4 +32,11 @@ export class PaymentResultResponseDto {
     description: 'Booking hold expiry used by the payment result UI.',
   })
   expiresAt: string | null;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    description:
+      'An incoming Bank QR payment linked to this booking requires review.',
+  })
+  bankQrReviewRequired?: true;
 }

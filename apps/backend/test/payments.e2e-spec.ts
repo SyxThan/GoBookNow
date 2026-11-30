@@ -161,6 +161,7 @@ describe('Payment initiation (e2e)', () => {
       status: PaymentStatus.PENDING,
       amount: 300_000n,
       currency: 'VND',
+      attempts: [],
       booking: {
         id: BOOKING_ID,
         customerId: CUSTOMER_ID,
@@ -219,6 +220,7 @@ describe('Payment initiation (e2e)', () => {
     const response = await request(app.getHttpServer())
       .get('/api/v1/payments/33333333-3333-4333-8333-333333333333')
       .set('Authorization', 'Bearer customer-token')
+      .expect('Cache-Control', 'private, no-store')
       .expect(200);
 
     expect(response.body).toEqual({
@@ -233,6 +235,38 @@ describe('Payment initiation (e2e)', () => {
       expiresAt: EXPIRES_AT.toISOString(),
     });
     expect(response.body).not.toHaveProperty('providerTransactionId');
+  });
+
+  it('returns a private Bank QR review hint with no ledger or account details', async () => {
+    prisma.payment.findUnique.mockResolvedValueOnce({
+      id: '33333333-3333-4333-8333-333333333333',
+      status: PaymentStatus.PENDING,
+      amount: 300_000n,
+      currency: 'VND',
+      attempts: [{ id: 'bank-qr-attempt' }],
+      booking: {
+        id: BOOKING_ID,
+        customerId: CUSTOMER_ID,
+        status: BookingStatus.EXPIRED,
+        expiresAt: EXPIRES_AT,
+      },
+    });
+
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/payments/33333333-3333-4333-8333-333333333333')
+      .set('Authorization', 'Bearer customer-token')
+      .expect('Cache-Control', 'private, no-store')
+      .expect(200);
+
+    expect(response.body).toEqual({
+      id: '33333333-3333-4333-8333-333333333333',
+      status: 'PENDING',
+      amount: '300000',
+      currency: 'VND',
+      booking: { id: BOOKING_ID, status: 'EXPIRED' },
+      expiresAt: EXPIRES_AT.toISOString(),
+      bankQrReviewRequired: true,
+    });
   });
 
   it('does not expose another customer Payment', async () => {

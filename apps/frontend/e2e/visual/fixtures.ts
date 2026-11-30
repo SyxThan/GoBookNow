@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { CustomerBooking } from "@gobook/api-client";
 
 // Synthetic contracts for visual/a11y tests only. Financial integration tests use
 // the real Nest application and an isolated PostgreSQL database instead.
@@ -134,6 +135,52 @@ export const ticketList = {
     },
   })),
 };
+const serverTime = "2099-10-25T12:00:00.000Z";
+const heldBooking: CustomerBooking = {
+  id: hold.id,
+  bookingCode: hold.bookingCode,
+  bookingStatus: "PENDING_PAYMENT",
+  displayStatus: "WAITING_PAYMENT",
+  createdAt: serverTime,
+  expiresAt: hold.expiresAt,
+  confirmedAt: null,
+  serverTime,
+  subtotalAmount: hold.subtotalAmount,
+  voucherDiscountAmount: hold.voucherDiscountAmount,
+  totalAmount: hold.totalAmount,
+  currency: hold.currency,
+  canInitiatePayment: true,
+  ticketCount: 0,
+  items: hold.items.map((item) => ({
+    id: item.id,
+    serviceId: item.serviceId,
+    serviceTitle: item.serviceTitle,
+    slotStartAt: item.startAt,
+    slotEndAt: item.endAt,
+    quantity: item.quantity,
+    unitPriceAmount: item.unitPriceAmount,
+    subtotalAmount: item.subtotalAmount,
+    voucherDiscountAmount: item.voucherDiscountAmount,
+  })),
+  paymentSummary: null,
+  refunds: [],
+};
+const confirmedBooking: CustomerBooking = {
+  ...heldBooking,
+  bookingStatus: "CONFIRMED",
+  displayStatus: "CONFIRMED",
+  confirmedAt: serverTime,
+  canInitiatePayment: false,
+  ticketCount: ticketList.tickets.length,
+  paymentSummary: {
+    paymentId: ids.payment,
+    status: "SUCCEEDED",
+    amount: hold.totalAmount,
+    currency: hold.currency,
+    attemptStatus: "SUCCEEDED",
+    merchantReference: "VISUAL-REFERENCE",
+  },
+};
 export const application = {
   id: ids.application,
   applicationId: ids.application,
@@ -256,6 +303,18 @@ const paged = (items: unknown[]) => ({
 export async function installVisualFixtures(page: Page) {
   await page.addInitScript(
     ({ hold, user }) => {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: () =>
+            Promise.reject(
+              new DOMException(
+                "Synthetic camera permission denied",
+                "NotAllowedError",
+              ),
+            ),
+        },
+      });
       // Navigation hint only; never a real authentication token.
       sessionStorage.setItem(
         "gobook.accessToken",
@@ -331,6 +390,15 @@ export async function installVisualFixtures(page: Page) {
         reviewCount: 1,
         pagination: { page: 1, totalPages: 1 },
       };
+    else if (path === "/bookings/me")
+      json = { ...paged([confirmedBooking]), limit: 10, serverTime };
+    else if (path === `/bookings/${ids.booking}`)
+      json =
+        new URL(page.url()).pathname === "/bookings/checkout"
+          ? heldBooking
+          : confirmedBooking;
+    else if (path === "/payments/sepay/bank-qr")
+      return route.fulfill({ status: 409, json: { code: "BANK_QR_DISABLED" } });
     else if (path === `/bookings/${ids.booking}/tickets`) json = ticketList;
     else if (path.endsWith("/review/eligibility"))
       json = {
@@ -521,10 +589,10 @@ const legacyRoutes = [
     `/payment/result?paymentId=${ids.payment}`,
     "Thanh toán thành công",
   ],
-  ["bookings", "/bookings", "Đặt chỗ & vé của bạn"],
+  ["bookings", "/bookings", "Đơn đặt chỗ của tôi"],
   ["tickets", `/bookings/${ids.booking}`, "Vé điện tử của bạn"],
   ["vendor-profile", "/vendor/profile", "Hồ sơ Vendor"],
-  ["vendor-application", "/vendor/application", "Đăng ký Vendor"],
+  ["vendor-application", "/vendor/application", "Trở thành đối tác GoBookNow"],
   ["vendor-dashboard", "/vendor/dashboard", "Tổng quan kinh doanh"],
   ["vendor-bookings", "/vendor/bookings", "Quản lý Booking"],
   ["vendor-booking", `/vendor/bookings/${ids.booking}`, "GBK-VISUAL"],
@@ -570,7 +638,7 @@ export const routes: ReadonlyArray<readonly [string, string, string]> = [
     portalPath("/admin/trang-khong-ton-tai"),
     "Không tìm thấy trang",
   ],
-  ["vendor-login", portalPath("/vendor/login"), "Đăng nhập GoBookNow Vendor"],
+  ["vendor-login", portalPath("/vendor/login"), "Chào mừng đối tác"],
   [
     "vendor-onboarding-status",
     portalPath("/vendor/onboarding/status"),

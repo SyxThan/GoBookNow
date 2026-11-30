@@ -114,6 +114,7 @@ export class PaymentsController {
   }
 
   @Get(':paymentId')
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
     summary: 'Read authoritative Payment and Booking state',
     description:

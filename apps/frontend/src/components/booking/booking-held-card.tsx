@@ -16,16 +16,18 @@ export function BookingHeldCard({
   booking,
   priceChanged,
   paymentState,
+  clockOffset = 0,
   onPay,
   onExpired,
 }: {
   booking: BookingHoldResponse;
   priceChanged: boolean;
   paymentState: CheckoutPaymentState;
+  clockOffset?: number;
   onPay: () => void;
   onExpired: () => void;
 }) {
-  const countdown = useCountdown(booking.expiresAt);
+  const countdown = useCountdown(booking.expiresAt, clockOffset);
   const expiredNotified = useRef(false);
   const item = booking.items[0];
 
@@ -187,8 +189,7 @@ export function BookingHeldCard({
             id="payment-provider-note"
             className="mt-3 text-xs leading-5 text-muted"
           >
-            Bạn sẽ được chuyển sang trang thanh toán bảo mật của SePay để quét
-            mã QR.
+            Quét mã QR hoặc tiếp tục phiên thanh toán SePay hiện có.
           </p>
           <p className="mt-5 text-sm text-muted">
             Bạn có thể quay lại kiểm tra đơn này bất cứ lúc nào trong Đơn của

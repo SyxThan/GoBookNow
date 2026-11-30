@@ -12,19 +12,25 @@ import {
   type ReactNode,
 } from "react";
 import { BookingExpiredState } from "@/components/booking/booking-expired-state";
+import { BankQrCheckoutPanel } from "@/components/booking/bank-qr-checkout-panel";
 import { BookingHeldCard } from "@/components/booking/booking-held-card";
 import { BookingSummary } from "@/components/booking/booking-summary";
 import { QuantitySelector } from "@/components/booking/quantity-selector";
 import {
   createBookingHold,
+  getMyBooking,
   getPublicService,
-  initiateSePayPayment,
   listPublicSlots,
   login,
   validateVoucher,
   type BookingHoldResponse,
   type VoucherQuote,
 } from "@/lib/api-client";
+import {
+  startBookingPayment,
+  useBankQrCheckout,
+  useClosedBookingPayment,
+} from "@/hooks/use-bank-qr-checkout";
 import {
   toFriendlyBookingError,
   type FriendlyBookingError,
@@ -100,14 +106,7 @@ export function BookingCheckoutClient() {
 
       if (held && (!serviceParam || held.serviceSlug === serviceParam)) {
         if (held.booking.voucherCode) setVoucherInput(held.booking.voucherCode);
-        const expired =
-          !held.booking.expiresAt ||
-          new Date(held.booking.expiresAt).getTime() <= Date.now();
-        setState(
-          expired
-            ? { step: "EXPIRED", booking: held.booking }
-            : { step: "HELD", booking: held.booking, priceChanged: false },
-        );
+        setState({ step: "HELD", booking: held.booking, priceChanged: false });
       }
       if (
         storedDraft &&
@@ -119,6 +118,43 @@ export function BookingCheckoutClient() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [serviceParam]);
+
+  const heldBooking =
+    state.step === "HELD" || state.step === "EXPIRED" ? state.booking : null;
+  const bookingQuery = useQuery({
+    queryKey: ["customer-booking-detail", accessToken, heldBooking?.id],
+    enabled: Boolean(heldBooking?.id),
+    queryFn: ({ signal }) =>
+      getMyBooking(heldBooking!.id, accessToken, setAccessToken, signal),
+    retry: false,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  const liveBooking = bookingQuery.data;
+  const clockOffset = liveBooking
+    ? Date.parse(liveBooking.serverTime) - bookingQuery.dataUpdatedAt
+    : 0;
+  const bankQr = useBankQrCheckout(
+    heldBooking?.id,
+    accessToken,
+    setAccessToken,
+    liveBooking?.bookingStatus === "PENDING_PAYMENT" &&
+      liveBooking.paymentSummary?.status === "PENDING" &&
+      liveBooking.paymentSummary.attemptStatus === "PENDING",
+  );
+  const closedPayment = useClosedBookingPayment(
+    liveBooking,
+    accessToken,
+    setAccessToken,
+    Boolean(bankQr.receipt),
+  );
+
+  const onBankConfirmed = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["customer-bookings"] });
+    void queryClient.invalidateQueries({
+      queryKey: ["customer-booking-tickets", heldBooking?.id],
+    });
+  }, [heldBooking?.id, queryClient]);
 
   const serviceQuery = useQuery({
     queryKey: ["public-service", draft?.serviceSlug],
@@ -162,14 +198,7 @@ export function BookingCheckoutClient() {
       );
       const priceChanged =
         booking.items[0]?.unitPriceAmount !== variables.previewUnitPrice;
-      const expired =
-        !booking.expiresAt ||
-        new Date(booking.expiresAt).getTime() <= Date.now();
-      setState(
-        expired
-          ? { step: "EXPIRED", booking }
-          : { step: "HELD", booking, priceChanged },
-      );
+      setState({ step: "HELD", booking, priceChanged });
     },
     onError: (error, variables) => {
       submitGuard.current = false;
@@ -213,10 +242,19 @@ export function BookingCheckoutClient() {
 
   const paymentMutation = useMutation({
     mutationFn: (bookingId: string) =>
-      initiateSePayPayment(bookingId, accessToken, setAccessToken),
+      startBookingPayment(bookingId, accessToken, setAccessToken),
     retry: false,
-    onSuccess: (payment) => {
-      setPaymentState({ step: "REDIRECTING", payment });
+    onSuccess: (result) => {
+      if (result.method === "BANK_QR") {
+        bankQr.remember(result.receipt);
+        void queryClient.invalidateQueries({
+          queryKey: ["customer-booking-detail"],
+        });
+        paymentSubmitGuard.current = false;
+        setPaymentState({ step: "READY" });
+        return;
+      }
+      setPaymentState({ step: "REDIRECTING", payment: result.payment });
     },
     onError: (error) => {
       paymentSubmitGuard.current = false;
@@ -286,10 +324,13 @@ export function BookingCheckoutClient() {
   };
 
   const submitPayment = (booking: BookingHoldResponse) => {
+    const expiresAt = liveBooking ? liveBooking.expiresAt : booking.expiresAt;
     const isExpired =
-      !booking.expiresAt || new Date(booking.expiresAt).getTime() <= Date.now();
+      !expiresAt || Date.parse(expiresAt) <= Date.now() + clockOffset;
     if (
       paymentSubmitGuard.current ||
+      bankQr.loading ||
+      bankQr.receipt ||
       !canInitiateSePay({
         bookingStatus: booking.status,
         totalAmount: booking.totalAmount,
@@ -353,25 +394,135 @@ export function BookingCheckoutClient() {
   };
 
   if (!hydrated) return <CheckoutLoading />;
-  if (state.step === "HELD") {
+  if (heldBooking && bankQr.receipt) {
     return (
       <CheckoutShell>
-        <BookingHeldCard
-          booking={state.booking}
-          priceChanged={state.priceChanged}
-          paymentState={paymentState}
-          onPay={() => submitPayment(state.booking)}
-          onExpired={handleExpired}
+        <BankQrCheckoutPanel
+          key={bankQr.receipt.payment.attemptId}
+          receipt={bankQr.receipt}
+          bookingId={heldBooking.id}
+          token={accessToken}
+          onToken={setAccessToken}
+          onConfirmed={onBankConfirmed}
         />
       </CheckoutShell>
     );
   }
-  if (state.step === "EXPIRED") {
+  if (heldBooking && (bookingQuery.isPending || bankQr.loading))
+    return <CheckoutLoading />;
+  if (heldBooking && (bookingQuery.isError || bankQr.error)) {
+    return (
+      <CheckoutShell>
+        <section className="panel p-6" role="alert">
+          <h1 className="text-2xl font-bold">
+            Chưa đọc được trạng thái thanh toán
+          </h1>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => {
+                void bookingQuery.refetch();
+                if (bankQr.error) void bankQr.refetch();
+              }}
+            >
+              Thử lại
+            </button>
+            <Link
+              className="ghost-button"
+              href={`/bookings/${encodeURIComponent(heldBooking.id)}`}
+            >
+              Xem chi tiết đơn
+            </Link>
+          </div>
+        </section>
+      </CheckoutShell>
+    );
+  }
+  if (
+    liveBooking?.bookingStatus === "CONFIRMED" ||
+    liveBooking?.bookingStatus === "CANCELLED"
+  ) {
+    const confirmed = liveBooking.bookingStatus === "CONFIRMED";
+    const href = `/bookings/${encodeURIComponent(liveBooking.id)}${confirmed ? "#tickets" : ""}`;
+    return (
+      <CheckoutShell>
+        <section className="panel p-6" aria-live="polite">
+          <h1 className="text-2xl font-bold">
+            {confirmed && liveBooking.paymentSummary?.status === "SUCCEEDED"
+              ? "Thanh toán thành công"
+              : confirmed
+                ? "Đặt chỗ đã được xác nhận"
+                : "Đặt chỗ đã bị hủy"}
+          </h1>
+          {closedPayment.reviewRequired && (
+            <p className="mt-3 text-sm text-danger">
+              <strong>Cần hỗ trợ thanh toán</strong>. Hãy giữ biên lai để đối
+              soát.
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link className="primary-button" href={href}>
+              {confirmed ? "Xem vé QR" : "Xem chi tiết đơn"}
+            </Link>
+            {closedPayment.href && (
+              <Link className="secondary-button" href={closedPayment.href}>
+                Xem kết quả thanh toán
+              </Link>
+            )}
+          </div>
+        </section>
+      </CheckoutShell>
+    );
+  }
+  if (state.step === "EXPIRED" || liveBooking?.bookingStatus === "EXPIRED") {
     return (
       <CheckoutShell>
         <BookingExpiredState
           onRetry={retryExpired}
           onChooseAnother={chooseAnother}
+        />
+        {heldBooking && (
+          <p className="mt-4 text-sm text-muted">
+            {closedPayment.reviewRequired ? (
+              <>
+                <strong>Cần hỗ trợ thanh toán</strong>. Hãy giữ biên lai để đối
+                soát và{" "}
+              </>
+            ) : (
+              "Nếu đã chuyển tiền, hãy giữ biên lai và "
+            )}
+            <Link
+              className="font-semibold text-info"
+              href={
+                closedPayment.href ??
+                `/bookings/${encodeURIComponent(heldBooking.id)}`
+              }
+            >
+              {closedPayment.href
+                ? "xem kết quả thanh toán"
+                : "kiểm tra chi tiết đơn"}
+            </Link>
+            .
+          </p>
+        )}
+      </CheckoutShell>
+    );
+  }
+  if (state.step === "HELD") {
+    return (
+      <CheckoutShell>
+        <BookingHeldCard
+          booking={
+            liveBooking
+              ? { ...state.booking, expiresAt: liveBooking.expiresAt }
+              : state.booking
+          }
+          priceChanged={state.priceChanged}
+          paymentState={paymentState}
+          clockOffset={clockOffset}
+          onPay={() => submitPayment(state.booking)}
+          onExpired={handleExpired}
         />
       </CheckoutShell>
     );

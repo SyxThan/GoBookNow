@@ -809,7 +809,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M02 Backend Bank QR và PaymentAttempt | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m02-bank-qr-backend`, commit `a1c7ca03c6a2c9e7112c60688a94623c3c7a8e4e`. [PR #52](https://github.com/SyxThan/GoBookNow/pull/52) đã merge vào `feat/sepay-bank-qr` tại `ade9968f9d474f842bf7f6b87a261bbb2b644b76`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358438507), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358438462)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358949182), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358949123)). |
 | M03 Bank Transaction Webhook | [x] | Hoàn thành 2026-11-30. Commit `111fc23944a4763b815537c91463ccc9cdd87c30`, [PR #53](https://github.com/SyxThan/GoBookNow/pull/53), merge `444e355594f64b75f589239f581d22d5d7c66995`. CI module PASS và CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46378822592), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46378822529)). |
 | M04 Matching và confirmation | [x] | Hoàn thành 2026-11-30. Commit `e2ba026488545696a024b436364874ef0ab0ca48`, [PR #54](https://github.com/SyxThan/GoBookNow/pull/54), merge `1127ee9254addc4a4511d146168ee02a24c85f3c`. CI module PASS, CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46382147078), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46382147141)). |
-| M05 Frontend QR checkout | [ ] | Sau khi có contract API, trạng thái và khả năng phục hồi attempt. |
+| M05 Frontend QR checkout | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m05-frontend-checkout`, từ `76c975e`. |
 | M06 Refund và Admin | [ ] | Sau M04 và quyết định Refund MVP. |
 | M07 Reconciliation, monitoring và rollout | [ ] | Sau M03/M04, xác minh quyền API giao dịch. |
 | M08 Final verification và bàn giao | [ ] | Sau các module đã tích hợp. |
@@ -899,3 +899,22 @@ M03 verification ngày 2026-11-30 đạt 434 unit, 127 integration và 290 HTTP 
 - Test synthetic webhook xuyên luồng, duplicate/concurrent contenders, sai reference/account/amount, expiry và cấp chỗ lại, rollback khi phát hành vé lỗi, giữ Hosted IPN. Không thêm schema nếu domain hiện có đáp ứng. Rollback tắt tạo QR mới, giữ receiver và ledger.
 
 M04 local verification ngày 2026-11-30 đạt backend unit 437/437, PostgreSQL integration 135/135 và HTTP E2E 290/290. Backend lint/typecheck/build, secret scan và diff check đạt. Security/Architecture review không còn finding nghiêm trọng. Test bao gồm Slot expiry race, hai kênh tranh xác nhận và rollback Ticket.
+
+### Kế hoạch kỹ thuật M05
+
+- Thêm typed API tạo/đọc Bank QR, nối cả checkout và booking tracking. Đọc attempt backend khi tải lại và tiếp tục đúng phương thức.
+- Hiển thị QR, tài khoản, số tiền, nội dung cùng nút sao chép, countdown dựa serverTime và polling trạng thái Payment/Booking. Chỉ hiện thành công sau xác nhận backend.
+- Giữ fallback Hosted khi cờ Bank QR tắt hoặc Hosted attempt còn hiệu lực. Kiểm thử refresh, false-return, hết hạn, mobile và accessibility theo thiết kế hiện hữu.
+- Không thay đổi schema. Rollback UI giữ khả năng tiếp tục attempt Bank, backend tiếp tục nhận webhook. Kiểm thử browser synthetic, không chuyển tiền thật.
+
+M05 local verification ngày 2026-11-30 đạt frontend unit 113/113 và targeted final 25/25, backend unit 437/437. Backend/frontend typecheck, lint và build ba portal đạt. Browser E2E đang xác minh bản cuối. Review đã bổ sung trạng thái hỗ trợ khi reload Booking quá hạn, retry đọc lại Booking và tín hiệu hỗ trợ chỉ cho đúng tài khoản. Chưa đánh dấu hoàn thành trước CI.
+
+M05 browser verification đạt 16/16 legacy journey và Bank QR desktop 2/2 + mobile 2/2, gồm accessibility, QR snapshot, reload, signed webhook và late-support. Khởi động Windows có hai lần timeout trước test, rerun debug thành công. Visual CI chờ kiểm tra trên PR.
+
+### Cổng CI M05 đang chờ
+
+Commit implementation `9197cce8d82e482aa0470b376dd55bb6578bfd06`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55). Quality và PostgreSQL PASS, browser journeys PASS ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133025)). Visual FAIL 72 ca ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133226)), gồm khác biệt ảnh và heading/route lỗi ở nhiều trang ngoài thanh toán. Lỗi startup Windows đã được khắc phục, suite nay chạy tới assertions.
+
+[!] M05 chưa merge và chưa hoàn thành. Chờ quyết định phạm vi cập nhật visual toàn dự án hoặc chỉ phần thanh toán. M06–M08 chưa bắt đầu. SePay Test Mode qua HTTPS và quyền API đối soát vẫn cần xác minh trước cutover.
+
+Visual CI repair ngày 2026-11-30 sửa fixture Booking/heading cũ, camera deterministic và thời gian cố định. Review 84 ảnh thay đổi, cập nhật baseline theo UI hiện hành, giữ tolerance 100 pixel và toàn bộ assertion/axe. Full compare local Windows đạt 184/184 sau cập nhật (không dùng update-snapshots ở lượt xác minh). Một lỗi ERR_NO_BUFFER_SPACE trước navigation ở lượt update đã được chạy lại và đạt.

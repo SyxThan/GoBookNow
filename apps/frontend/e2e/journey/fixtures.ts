@@ -39,6 +39,9 @@ export const test = base.extend<
   page: async ({ page, context, provider }, provide, testInfo) => {
     const frontendErrors: string[] = [];
     const diagnostics: string[] = [];
+    const bankProbeResponses = new Map<string, Promise<boolean>>();
+    const bankConsoleErrors: string[] = [];
+    const bankQrEndpoint = `${process.env.BACKEND_BASE_URL}/api/v1/payments/sepay/bank-qr`;
     // Keep only classifications and paths: never messages, headers, query strings,
     // request bodies, access tokens or signed forms in our diagnostic attachment.
     page.on("pageerror", () =>
@@ -47,6 +50,14 @@ export const test = base.extend<
     page.on("console", (message) => {
       if (message.type() === "error") {
         diagnostics.push("Browser console error");
+        const status =
+          /^Failed to load resource: the server responded with a status of (404|409)\b/.exec(
+            message.text(),
+          )?.[1];
+        if (status && message.location().url.split("?")[0] === bankQrEndpoint) {
+          bankConsoleErrors.push(`${status} ${message.location().url}`);
+          return;
+        }
         frontendErrors.push("Unexpected browser console error");
       }
     });
@@ -56,6 +67,23 @@ export const test = base.extend<
           `HTTP ${response.status()} ${new URL(response.url()).pathname}`,
         );
       }
+      if (response.url().split("?")[0] !== bankQrEndpoint) return;
+      const method = response.request().method();
+      const status = response.status();
+      const expectedCodes =
+        method === "GET" && status === 404
+          ? ["BANK_QR_ATTEMPT_NOT_FOUND"]
+          : method === "POST" && status === 409
+            ? ["BANK_QR_DISABLED", "HOSTED_CHECKOUT_ACTIVE"]
+            : [];
+      if (expectedCodes.length === 0) return;
+      bankProbeResponses.set(
+        `${status} ${response.url()}`,
+        response
+          .json()
+          .then(({ code }) => expectedCodes.includes(code))
+          .catch(() => false),
+      );
     });
     page.on("requestfailed", (request) => {
       diagnostics.push(
@@ -97,6 +125,11 @@ export const test = base.extend<
       await route.abort("blockedbyclient");
     });
     await provide(page);
+    for (const error of bankConsoleErrors) {
+      if (!(await bankProbeResponses.get(error))) {
+        frontendErrors.push("Unexpected Bank QR resource error");
+      }
+    }
     await testInfo.attach("sanitized-browser-diagnostics", {
       body:
         diagnostics.concat(frontendErrors).join("\n") ||

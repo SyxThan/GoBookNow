@@ -60,3 +60,11 @@ ACK là HTTP `201` và `{ "success": true }` sau khi dữ liệu commit. Lỗi x
 - Ledger giữ các giao dịch chưa áp dụng, kể cả sai amount, sai account hoặc đến muộn. `matchedAttemptId` thể hiện attempt liên quan để điều tra. `appliedPaymentId` chỉ dành cho giao dịch Bank đã được áp dụng thành công, unique trên Payment.
 - Gateway IPN chỉ tìm và khóa Hosted attempt. Bank matching chỉ áp dụng vào Bank QR attempt, kiểm tra booking/payment, method và giao dịch thắng dưới khóa chung. Khóa unique của ledger bảo vệ Bank với Bank. Kiểm tra dưới khóa aggregate bảo vệ cả cạnh tranh Gateway với Bank.
 - Tắt feature flag tạo QR mới trước khi rollback. Giữ receiver và khả năng đọc attempt Bank QR đã tạo. Giữ schema và lịch sử để tiếp tục đối soát.
+
+## Hành vi frontend M05
+
+Checkout và trang theo dõi Booking đọc attempt Bank QR hiện có từ backend. Khởi tạo QR trả cùng attempt còn hiệu lực. Khi cờ tạo QR tắt hoặc Hosted attempt đang hoạt động, giao diện tiếp tục Hosted Checkout theo response backend.
+
+Response Payment có thể có `bankQrReviewRequired: true` cho giao dịch Bank liên kết đúng tài khoản và cần xử lý muộn hoặc sai số tiền. Trường này chỉ phục vụ hướng dẫn hỗ trợ. Backend vẫn quyết định trạng thái Payment và Booking. Payment status dùng `Cache-Control: private, no-store`.
+
+QR hiển thị số tiền và nội dung từ snapshot, có nút sao chép. Countdown dùng serverTime với đồng hồ monotonic, poll mỗi 2,5 giây khi hiển thị, giới hạn khoảng hai phút sau hạn hoặc lúc mở trang. Trang kết quả và liên kết hỗ trợ giữ khả năng tra cứu khoản đến muộn sau tải lại.
