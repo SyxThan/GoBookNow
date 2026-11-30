@@ -7,6 +7,7 @@ const identifiers = new Set([
   'userId',
   'bookingId',
   'paymentId',
+  'bankTransactionId',
   'jobId',
   'ticketId',
   'refundId',

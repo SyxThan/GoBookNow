@@ -793,6 +793,7 @@ model PaymentProviderTransaction {
   paymentCode           String?                  @map("payment_code") @db.VarChar(64)
   transferContent       String?                  @map("transfer_content") @db.VarChar(1000)
   redactedPayload       Json?                    @map("redacted_payload")
+  deliveryFingerprint   String?                  @map("delivery_fingerprint") @db.VarChar(64)
 
   transactedAt DateTime  @map("transacted_at") @db.Timestamptz(3)
   receivedAt   DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
@@ -803,15 +804,28 @@ model PaymentProviderTransaction {
   matchedAttemptId String?               @map("matched_attempt_id") @db.Uuid
   appliedPaymentId String?               @unique @map("applied_payment_id") @db.Uuid
 
-  matchedAttempt PaymentAttempt? @relation("MatchedBankTransactionAttempt", fields: [matchedAttemptId], references: [id], onDelete: Restrict)
-  appliedAttempt PaymentAttempt? @relation("AppliedBankTransactionAttempt", fields: [matchedAttemptId, appliedPaymentId], references: [id, paymentId], onDelete: Restrict, map: "payment_provider_transactions_application_attempt_fkey")
-  appliedPayment Payment?        @relation(fields: [appliedPaymentId], references: [id], onDelete: Restrict)
+  matchedAttempt PaymentAttempt?                     @relation("MatchedBankTransactionAttempt", fields: [matchedAttemptId], references: [id], onDelete: Restrict)
+  appliedAttempt PaymentAttempt?                     @relation("AppliedBankTransactionAttempt", fields: [matchedAttemptId, appliedPaymentId], references: [id, paymentId], onDelete: Restrict, map: "payment_provider_transactions_application_attempt_fkey")
+  appliedPayment Payment?                            @relation(fields: [appliedPaymentId], references: [id], onDelete: Restrict)
+  conflicts      PaymentProviderTransactionConflict[]
 
   @@unique([provider, providerTransactionId], map: "payment_provider_transactions_provider_id_key")
   @@index([status, receivedAt])
   @@index([bankCode, accountNumber, transactedAt], map: "payment_provider_transactions_account_time_idx")
   @@index([matchedAttemptId])
   @@map("payment_provider_transactions")
+}
+
+model PaymentProviderTransactionConflict {
+  bankTransactionId    String   @map("bank_transaction_id") @db.Uuid
+  deliveryFingerprint String   @map("delivery_fingerprint") @db.VarChar(64)
+  receivedAt           DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+  facts                Json
+
+  bankTransaction PaymentProviderTransaction @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, map: "payment_provider_transaction_conflicts_bank_transaction_id_fkey")
+
+  @@id([bankTransactionId, deliveryFingerprint])
+  @@map("payment_provider_transaction_conflicts")
 }
 
 // Immutable authenticated incoming exception facts. resolvedAt IS NULL means pending review.

@@ -6,6 +6,9 @@ import { PaymentsController } from './payments.controller.js';
 import { PaymentMatchingService } from './payment-matching.service.js';
 import { PaymentSettlementService } from './payment-settlement.service.js';
 import { PaymentsService } from './payments.service.js';
+import { SepayBankWebhookAuthGuard } from './sepay-bank-webhook-auth.guard.js';
+import { SepayBankWebhookController } from './sepay-bank-webhook.controller.js';
+import { SepayBankWebhookService } from './sepay-bank-webhook.service.js';
 import { SepayIpnAuthGuard } from './sepay-ipn-auth.guard.js';
 import { SepayIpnController } from './sepay-ipn.controller.js';
 import { SepayIpnService } from './sepay-ipn.service.js';
@@ -15,7 +18,11 @@ import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.j
 
 @Module({
   imports: [AuthModule, RefundsModule, TicketsModule],
-  controllers: [PaymentsController, SepayIpnController],
+  controllers: [
+    PaymentsController,
+    SepayIpnController,
+    SepayBankWebhookController,
+  ],
   providers: [
     PaymentsService,
     PaymentMatchingService,
@@ -23,6 +30,8 @@ import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.j
     SepayIpnAuthGuard,
     SepayIpnService,
     SepayBankQrProvider,
+    SepayBankWebhookAuthGuard,
+    SepayBankWebhookService,
     SepayPaymentProvider,
     {
       provide: PAYMENT_CHECKOUT_PROVIDER,

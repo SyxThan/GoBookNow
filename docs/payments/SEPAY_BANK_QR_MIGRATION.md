@@ -807,7 +807,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M00 Audit repository | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m00-audit`, commit `9f36ee908038cb1083e89283bc2fe8500666e058`. [PR #50](https://github.com/SyxThan/GoBookNow/pull/50) đã merge vào `feat/sepay-bank-qr` tại `b3e50b20789351bff3da15a11434cd038849d705`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353303714), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353303759)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353783394), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353783410)). |
 | M01 Domain và additive migration | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m01-domain-migration`, commit `5c4294d34b819399745827a2c35d0bdddec729bb`. [PR #51](https://github.com/SyxThan/GoBookNow/pull/51) đã merge vào `feat/sepay-bank-qr` tại `efda0a1dba60d8980c89cadb3a96280c44e84568`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46355821402), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46355821308)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46356271634), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46356271612)). |
 | M02 Backend Bank QR và PaymentAttempt | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m02-bank-qr-backend`, commit `a1c7ca03c6a2c9e7112c60688a94623c3c7a8e4e`. [PR #52](https://github.com/SyxThan/GoBookNow/pull/52) đã merge vào `feat/sepay-bank-qr` tại `ade9968f9d474f842bf7f6b87a261bbb2b644b76`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358438507), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358438462)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46358949182), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46358949123)). |
-| M03 Bank Transaction Webhook | [ ] | Sau M01 và xác nhận auth, ACK và fixture sandbox của cấu hình thực tế. |
+| M03 Bank Transaction Webhook | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m03-bank-webhook`, từ `6a0ecd8788a3b5d32501940667b4ce8961616f8f`. Commit và PR chờ kiểm thử. |
 | M04 Matching và confirmation | [ ] | Sau M02/M03, kiểm thử cạnh tranh với hold, expiration và Hosted Checkout. |
 | M05 Frontend QR checkout | [ ] | Sau khi có contract API, trạng thái và khả năng phục hồi attempt. |
 | M06 Refund và Admin | [ ] | Sau M04 và quyết định Refund MVP. |
@@ -844,6 +844,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | 2026-11-30 | Codex | Bắt đầu M02. Adapter tài khoản chính TPBank và các test dùng fixture. Feature flag tạo QR mặc định tắt. |
 | 2026-11-30 | Người dùng | Chốt quy tắc mã thanh toán GBQ và tiếp nhận giao dịch cả khi thiếu mã. |
 | 2026-11-30 | Codex | Đóng M02 sau khi PR #52 và CI tích hợp đạt. Giữ flag tạo QR tắt mặc định. |
+| 2026-11-30 | Codex | Bắt đầu M03 với route HMAC riêng, ledger trước ACK và kiểm thử replay/xung đột trên PostgreSQL. |
 
 ### Kế hoạch kỹ thuật M01
 
@@ -873,3 +874,17 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 - Lần thử integration trên DB local của M01 dừng an toàn trước khi test vì checksum byte LF/CRLF của worktree Windows. Áp cùng 24 migration trên DB test mới, giữ nguyên các migration đã commit.
 - `pnpm --filter backend test` đạt 371/371. `pnpm --filter backend test:e2e` đạt 290/290 sau cập nhật fixture IPN cũ để thể hiện `HOSTED_CHECKOUT`. Lần đầu 5 case dùng fixture thiếu method không đi qua settlement. Backend lint, typecheck, build, Prettier và secret scan đạt.
 - Review kiến trúc và bảo mật xác nhận quyền CUSTOMER/owner, `private, no-store`, thời gian sau khóa, snapshot và method isolation. Kiểm thử SePay Test Mode và vận hành nhận giao dịch thiếu mã vẫn thuộc M03/M08. Không bật feature flag trên môi trường khách hàng.
+
+### Kế hoạch kỹ thuật M03
+
+- Thêm `POST /api/v1/webhooks/sepay/bank-transactions` với raw JSON giới hạn 64 KiB, HMAC SHA256 theo timestamp và body gốc, cửa sổ 5 phút, secret riêng. Dùng throttling cho webhook và giữ route Gateway riêng. Thiếu cấu hình trả lỗi, không tạo dấu hiệu đã nhận tiền.
+- Kiểm tra và chuẩn hóa ID/amount chính xác, tài khoản, chiều, giờ Việt Nam và reference. Chỉ giữ token thanh toán nhận diện được từ nội dung, mã/ngân hàng có giới hạn và fingerprint của dữ kiện đã chuẩn hóa. Không lưu headers, chữ ký, mô tả tùy ý hay body gốc. Giao dịch thiếu mã vẫn được tiếp nhận.
+- Thêm migration additive cho fingerprint và hồ sơ xung đột replay. Insert ledger và dedup trong PostgreSQL; cùng ID nhưng dữ kiện đổi thì lưu hồ sơ đã lọc cạnh bản gốc để Admin đối soát. ACK `201 {"success":true}` sau khi commit. Giao dịch hợp lệ vào tài khoản phù hợp ở trạng thái `RECEIVED` cho M04. Các giao dịch khác vẫn có dấu vết đối soát.
+- Test synthetic HTTP raw body, sai/stale HMAC, auth chéo, ID lớn, timestamp/amount, retry khi persist lỗi, retry xung đột, payload nhạy cảm và status financial giữ nguyên. Rollback giữ ledger và tắt cờ tạo QR. SePay Test Mode thực tế, retry non-2xx và ACK được kiểm chứng trước cutover.
+
+### Kiểm thử và review M03
+
+- Prisma validate, generate, deploy và status đạt trên PostgreSQL test sạch với 25 migration. Prisma schema diff không có khác biệt. Đã áp migration M03 lên DB test M02 có một ledger row synthetic và kiểm tra dữ liệu cũ còn nguyên, fingerprint mặc định null.
+- `pnpm --filter backend test:integration sepay-bank-webhook.int-spec.ts` đạt 8/8 ở bản cuối. Test gồm HMAC trên raw bytes, ID lớn hơn giới hạn safe integer của JavaScript, JSON sai và Unicode, giới hạn media/body, dedup đồng thời, xung đột, rollback ghi DB và payment state giữ nguyên.
+- Review bảo mật đã chỉ ra surrogate đơn và `paymentCode` Unicode có thể nở sau viết hoa. Đã từ chối cả hai ở biên HTTP, có regression signed request. Rate limit Bank và Gateway dùng bucket IP riêng; log chỉ giữ UUID ledger cùng metadata cho phép.
+- Việc provider Test Mode thực sự gửi tới HTTPS, ký lại timestamp khi retry và nhận ACK vẫn cần bằng chứng trước cutover. Các bước kiểm thử local dùng dữ liệu mô phỏng, không liên hệ SePay.

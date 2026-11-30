@@ -13,6 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createClient } from 'redis';
 import type { Request, Response } from 'express';
 import { uuid } from '../observability/context.js';
+import { isSepayBankWebhookPath } from '../payments/sepay-bank-webhook-auth.guard.js';
 import { validIpnSecret } from '../payments/sepay-ipn-auth.guard.js';
 
 // Native CommonJS loading also works inside Playwright's ESM fixture loader.
@@ -107,37 +108,42 @@ export class RateLimitGuard implements CanActivate {
     const response = context.switchToHttp().getResponse<Response>();
     if (request.method === 'OPTIONS' || request.path === '/api/v1/health')
       return true;
-    const webhook = request.path === '/api/v1/webhooks/sepay/ipn';
+    const gatewayIpn = request.path === '/api/v1/webhooks/sepay/ipn';
+    const bankWebhook = isSepayBankWebhookPath(request.path);
     if (
-      webhook &&
+      gatewayIpn &&
       validIpnSecret(
         request.get('X-Secret-Key'),
         this.config.get<string>('SEPAY_IPN_SECRET'),
       )
     )
       return true;
-    const group: Group = webhook
-      ? 'WEBHOOK'
-      : /\/auth\/(login|register)$/.test(request.path)
-        ? 'AUTH'
-        : /\/auth\/(refresh|logout)$/.test(request.path)
-          ? 'REFRESH'
-          : ['GET', 'HEAD'].includes(request.method)
-            ? 'READ'
-            : 'WRITE';
+    const group: Group =
+      gatewayIpn || bankWebhook
+        ? 'WEBHOOK'
+        : /\/auth\/(login|register)$/.test(request.path)
+          ? 'AUTH'
+          : /\/auth\/(refresh|logout)$/.test(request.path)
+            ? 'REFRESH'
+            : ['GET', 'HEAD'].includes(request.method)
+              ? 'READ'
+              : 'WRITE';
     const ttl = this.number('RATE_LIMIT_WINDOW_MS', 60_000);
     const ip = request.ip ?? request.socket.remoteAddress ?? 'unknown';
     const scopes: Array<[string, number]> = [
-      [`ip:${ip}`, this.number(`RATE_LIMIT_${group}_IP`, limits[group][0])],
+      [
+        bankWebhook ? `bank-ip:${ip}` : `ip:${ip}`,
+        this.number(`RATE_LIMIT_${group}_IP`, limits[group][0]),
+      ],
     ];
     if (group === 'AUTH' && typeof request.body?.email === 'string')
       scopes.push([
         `account:${hash(request.body.email.trim().toLowerCase().slice(0, 320))}`,
         this.number('RATE_LIMIT_AUTH_ACCOUNT', 10),
       ]);
-    const bearer = request
-      .get('Authorization')
-      ?.match(/^Bearer ([^\s]+)$/i)?.[1];
+    const bearer = bankWebhook
+      ? undefined
+      : request.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1];
     if (bearer) {
       try {
         const payload = await this.jwt.verifyAsync<{

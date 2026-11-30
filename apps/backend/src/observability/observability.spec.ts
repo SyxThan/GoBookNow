@@ -37,6 +37,10 @@ describe('Observability privacy and context', () => {
         providerTransactionId: randomUUID(),
       }),
     ).toEqual({});
+    const bankTransactionId = randomUUID();
+    expect(safeFields({ bankTransactionId, accountNumber: secret })).toEqual({
+      bankTransactionId,
+    });
   });
   it('isolates concurrent async requests and binds only validated context IDs', async () => {
     const lines: string[] = [];
