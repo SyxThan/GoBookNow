@@ -331,6 +331,20 @@ export async function installVisualFixtures(page: Page) {
         reviewCount: 1,
         pagination: { page: 1, totalPages: 1 },
       };
+    else if (
+      path === `/bookings/${ids.booking}` &&
+      new URL(page.url()).pathname === "/bookings/checkout"
+    )
+      json = {
+        ...hold,
+        bookingStatus: hold.status,
+        displayStatus: "WAITING_PAYMENT",
+        serverTime: "2099-10-25T12:00:00.000Z",
+        canInitiatePayment: true,
+        paymentSummary: null,
+      };
+    else if (path === "/payments/sepay/bank-qr")
+      return route.fulfill({ status: 409, json: { code: "BANK_QR_DISABLED" } });
     else if (path === `/bookings/${ids.booking}/tickets`) json = ticketList;
     else if (path.endsWith("/review/eligibility"))
       json = {

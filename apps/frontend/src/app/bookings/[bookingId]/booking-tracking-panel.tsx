@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ApiError,
-  getMyBooking,
-  initiateSePayPayment,
-  type CustomerBooking,
-} from "@/lib/api-client";
+import { ApiError, getMyBooking, type CustomerBooking } from "@/lib/api-client";
 import { usePortalSession } from "@gobook/auth/use-session";
+import { BankQrCheckoutPanel } from "@/components/booking/bank-qr-checkout-panel";
+import {
+  startBookingPayment,
+  useBankQrCheckout,
+  useClosedBookingPayment,
+} from "@/hooks/use-bank-qr-checkout";
 import { calculateCountdown } from "@/hooks/use-countdown";
 import { formatDate, formatMoney, formatTime } from "@/lib/format";
 import { submitExternalPaymentForm } from "@/lib/payment-form";
+import { toFriendlyPaymentError } from "@/lib/payment-errors";
 import { EmptyState, StatusBadge } from "@/components/ui/primitives";
 
 const displayLabels: Record<CustomerBooking["displayStatus"], string> = {
@@ -43,6 +45,7 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
   const [now, setNow] = useState(() => Date.now());
   const [providerError, setProviderError] = useState("");
   const deadlineRef = useRef<string | null>(null);
+  const paymentSubmitGuard = useRef(false);
   const previousStatus = useRef<CustomerBooking["bookingStatus"] | null>(null);
   const [startedAt] = useState(() => Date.now());
   const bookingQuery = useQuery({
@@ -66,6 +69,25 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
     refetchIntervalInBackground: false,
   });
   const booking = bookingQuery.data;
+  const bankQr = useBankQrCheckout(
+    booking?.id,
+    token,
+    onToken,
+    ready &&
+      booking?.bookingStatus === "PENDING_PAYMENT" &&
+      booking.paymentSummary?.status === "PENDING" &&
+      booking.paymentSummary.attemptStatus === "PENDING",
+  );
+  const closedPayment = useClosedBookingPayment(
+    booking,
+    token,
+    onToken,
+    Boolean(bankQr.receipt),
+  );
+  const refetchBooking = bookingQuery.refetch;
+  const onBankConfirmed = useCallback(() => {
+    void refetchBooking();
+  }, [refetchBooking]);
   const offset = booking
     ? Date.parse(booking.serverTime) - bookingQuery.dataUpdatedAt
     : 0;
@@ -112,20 +134,32 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
   ]);
 
   const pay = useMutation({
-    mutationFn: () => initiateSePayPayment(bookingId, token, onToken),
+    mutationFn: () => startBookingPayment(bookingId, token, onToken),
     retry: false,
-    onSuccess: (payment) => {
+    onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ["customer-bookings"] });
       void bookingQuery.refetch();
+      if (result.method === "BANK_QR") {
+        bankQr.remember(result.receipt);
+        paymentSubmitGuard.current = false;
+        return;
+      }
       window.setTimeout(() => {
         try {
-          submitExternalPaymentForm(payment);
+          submitExternalPaymentForm(result.payment);
         } catch {
+          paymentSubmitGuard.current = false;
           setProviderError(
             "Chưa thể mở trang thanh toán. Vui lòng kiểm tra lại trạng thái đơn.",
           );
         }
       }, 50);
+    },
+    onError: (error) => {
+      paymentSubmitGuard.current = false;
+      const friendly = toFriendlyPaymentError(error);
+      if (friendly.expired) void bookingQuery.refetch();
+      setProviderError(friendly.message);
     },
   });
 
@@ -169,7 +203,11 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
       </main>
     );
 
-  const canPay = booking.canInitiatePayment && !countdown.isExpired;
+  const canPay =
+    booking.canInitiatePayment &&
+    !countdown.isExpired &&
+    !bankQr.loading &&
+    !bankQr.receipt;
   const latePayment =
     booking.bookingStatus === "EXPIRED" &&
     booking.paymentSummary?.status === "SUCCEEDED";
@@ -271,9 +309,16 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
               <button
                 className="primary-button mt-5 w-full"
                 disabled={pay.isPending}
-                onClick={() => pay.mutate()}
+                onClick={() => {
+                  if (paymentSubmitGuard.current) return;
+                  paymentSubmitGuard.current = true;
+                  setProviderError("");
+                  pay.mutate();
+                }}
               >
-                {pay.isPending ? "Đang mở SePay…" : "Thanh toán ngay"}
+                {pay.isPending
+                  ? "Đang khởi tạo thanh toán…"
+                  : "Thanh toán ngay"}
               </button>
             )}
             {booking.paymentSummary?.status === "PENDING" && (
@@ -302,7 +347,10 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
               <button
                 className="secondary-button"
                 disabled={bookingQuery.isFetching}
-                onClick={() => void bookingQuery.refetch()}
+                onClick={() => {
+                  void bookingQuery.refetch();
+                  if (bankQr.error) void bankQr.refetch();
+                }}
               >
                 {bookingQuery.isFetching ? "Đang kiểm tra…" : "Kiểm tra lại"}
               </button>
@@ -310,17 +358,46 @@ export function BookingTrackingPanel({ bookingId }: { bookingId: string }) {
                 Đơn của tôi
               </Link>
             </div>
-            {(pay.isError || providerError) && (
+            {(bankQr.error || providerError) && (
               <p role="alert" className="mt-4 text-sm text-danger">
                 {providerError ||
-                  (pay.error instanceof ApiError
-                    ? pay.error.message
-                    : "Chưa thể mở thanh toán. Vui lòng thử lại.")}
+                  "Chưa tải được phiên thanh toán. Vui lòng kiểm tra lại."}
+              </p>
+            )}
+            {!bankQr.receipt && closedPayment.href && (
+              <p className="mt-4 text-sm text-muted">
+                {closedPayment.reviewRequired ? (
+                  <>
+                    <strong>Cần hỗ trợ thanh toán</strong>. Hãy giữ biên lai để
+                    đối soát và{" "}
+                  </>
+                ) : (
+                  "Nếu đã chuyển tiền, hãy giữ biên lai và "
+                )}
+                <Link
+                  className="font-semibold text-info"
+                  href={closedPayment.href}
+                >
+                  xem kết quả thanh toán
+                </Link>
+                .
               </p>
             )}
           </div>
         </div>
       </section>
+      {bankQr.receipt && (
+        <div className="mt-7">
+          <BankQrCheckoutPanel
+            key={bankQr.receipt.payment.attemptId}
+            receipt={bankQr.receipt}
+            bookingId={booking.id}
+            token={token}
+            onToken={onToken}
+            onConfirmed={onBankConfirmed}
+          />
+        </div>
+      )}
       <section className="panel mt-7 p-6">
         <h2 className="text-xl">Dịch vụ đã đặt</h2>
         <ul className="mt-4 divide-y divide-line/20">

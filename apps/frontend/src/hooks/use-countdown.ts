@@ -9,9 +9,15 @@ export type Countdown = {
   isExpired: boolean;
 };
 
-export function calculateCountdown(expiresAt: string | null, now: number): Countdown {
+export function calculateCountdown(
+  expiresAt: string | null,
+  now: number,
+): Countdown {
   const deadline = expiresAt ? new Date(expiresAt).getTime() : Number.NaN;
-  const remainingMs = Number.isFinite(deadline) ? Math.max(0, deadline - now) : 0;
+  const remainingMs =
+    Number.isFinite(deadline) && Number.isFinite(now)
+      ? Math.max(0, deadline - now)
+      : 0;
   const wholeSeconds = Math.ceil(remainingMs / 1_000);
   return {
     remainingMs,
@@ -21,17 +27,21 @@ export function calculateCountdown(expiresAt: string | null, now: number): Count
   };
 }
 
-export function useCountdown(expiresAt: string | null): Countdown {
+export function useCountdown(
+  expiresAt: string | null,
+  clockOffset = 0,
+): Countdown {
   const [countdown, setCountdown] = useState(() =>
-    calculateCountdown(expiresAt, Date.now()),
+    calculateCountdown(expiresAt, Date.now() + clockOffset),
   );
 
   useEffect(() => {
-    const update = () => setCountdown(calculateCountdown(expiresAt, Date.now()));
+    const update = () =>
+      setCountdown(calculateCountdown(expiresAt, Date.now() + clockOffset));
     update();
     const interval = window.setInterval(update, 1_000);
     return () => window.clearInterval(interval);
-  }, [expiresAt]);
+  }, [expiresAt, clockOffset]);
 
   return countdown;
 }

@@ -9,6 +9,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  BankTransactionDirection,
+  BankTransactionStatus,
   BookingStatus,
   PaymentAttemptMethod,
   PaymentAttemptStatus,
@@ -31,6 +33,15 @@ import {
 } from './providers/sepay/sepay-bank-qr.provider.js';
 
 const CREATION_RETRY_LIMIT = 5;
+// These manual-review reasons are only assigned after a Bank QR receipt passes
+// the receiving account and reference checks in SepayBankPaymentService.
+const CUSTOMER_BANK_REVIEW_REASONS = [
+  'PAYMENT_ALREADY_APPLIED',
+  'BOOKING_NOT_PAYABLE',
+  'RESERVATION_MISMATCH',
+  'VOUCHER_CLAIM_INVALID',
+  'CAPACITY_UNAVAILABLE',
+];
 
 type DbNowRow = { now: Date };
 type LockedBookingRow = { id: string };
@@ -211,6 +222,32 @@ export class PaymentsService {
         status: true,
         amount: true,
         currency: true,
+        attempts: {
+          where: {
+            method: PaymentAttemptMethod.BANK_QR,
+            bankTransactions: {
+              some: {
+                direction: BankTransactionDirection.IN,
+                OR: [
+                  {
+                    status: {
+                      in: [
+                        BankTransactionStatus.AMOUNT_MISMATCH,
+                        BankTransactionStatus.LATE_PAYMENT,
+                      ],
+                    },
+                  },
+                  {
+                    status: BankTransactionStatus.MANUAL_REVIEW,
+                    matchingReason: { in: CUSTOMER_BANK_REVIEW_REASONS },
+                  },
+                ],
+              },
+            },
+          },
+          select: { id: true },
+          take: 1,
+        },
         booking: {
           select: {
             id: true,
@@ -238,6 +275,7 @@ export class PaymentsService {
         status: payment.booking.status,
       },
       expiresAt: payment.booking.expiresAt?.toISOString() ?? null,
+      ...(payment.attempts.length > 0 && { bankQrReviewRequired: true }),
     };
   }
 

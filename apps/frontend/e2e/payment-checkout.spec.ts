@@ -46,6 +46,21 @@ async function seedHeldCheckout(
       voucherDiscountAmount: "40000",
       totalAmount: "210000",
     });
+  await page.route(`**/api/v1/bookings/${bookingId}`, (route) =>
+    route.fulfill({
+      json: {
+        ...booking,
+        bookingStatus: booking.status,
+        displayStatus: "WAITING_PAYMENT",
+        serverTime: new Date().toISOString(),
+        canInitiatePayment: true,
+        paymentSummary: null,
+      },
+    }),
+  );
+  await page.route("**/api/v1/payments/sepay/bank-qr", (route) =>
+    route.fulfill({ status: 409, json: { code: "BANK_QR_DISABLED" } }),
+  );
   await page.addInitScript(
     ({ held, draft }) => {
       sessionStorage.setItem("gobook.accessToken", "e2e-customer-token");
