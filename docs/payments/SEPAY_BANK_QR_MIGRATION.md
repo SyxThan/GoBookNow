@@ -910,3 +910,9 @@ M04 local verification ngày 2026-11-30 đạt backend unit 437/437, PostgreSQL 
 M05 local verification ngày 2026-11-30 đạt frontend unit 113/113 và targeted final 25/25, backend unit 437/437. Backend/frontend typecheck, lint và build ba portal đạt. Browser E2E đang xác minh bản cuối. Review đã bổ sung trạng thái hỗ trợ khi reload Booking quá hạn, retry đọc lại Booking và tín hiệu hỗ trợ chỉ cho đúng tài khoản. Chưa đánh dấu hoàn thành trước CI.
 
 M05 browser verification đạt 16/16 legacy journey và Bank QR desktop 2/2 + mobile 2/2, gồm accessibility, QR snapshot, reload, signed webhook và late-support. Khởi động Windows có hai lần timeout trước test, rerun debug thành công. Visual CI chờ kiểm tra trên PR.
+
+### Cổng CI M05 đang chờ
+
+Commit implementation `9197cce8d82e482aa0470b376dd55bb6578bfd06`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55). Quality và PostgreSQL PASS, browser journeys PASS ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133025)). Visual FAIL 72 ca ([run](https://github.com/SyxThan/GoBookNow/actions/runs/46423133226)), gồm khác biệt ảnh và heading/route lỗi ở nhiều trang ngoài thanh toán. Lỗi startup Windows đã được khắc phục, suite nay chạy tới assertions.
+
+[!] M05 chưa merge và chưa hoàn thành. Chờ quyết định phạm vi cập nhật visual toàn dự án hoặc chỉ phần thanh toán. M06–M08 chưa bắt đầu. SePay Test Mode qua HTTPS và quyền API đối soát vẫn cần xác minh trước cutover.
