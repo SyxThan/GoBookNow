@@ -130,7 +130,75 @@ real customer payment. **Remote delivery, dashboards, alerts, source map upload
 and staging privacy have not been verified locally.** No live Sentry account or
 DSN is required to run this repository's tests.
 
+## Bank QR recovery and alerts
+
+Set `SEPAY_BANK_RECONCILIATION_ENABLED=true` to enable recovery and monitoring
+for the current database. This setting defaults to false and is independent of
+`SEPAY_BANK_QR_ENABLED`, the flag for new QR attempts. See the [Bank QR runbook](payments/SEPAY_BANK_QR_RUNBOOK.md)
+for deployment, rollback and operating thresholds.
+
+Filter backend stdout JSON by deployment environment and database scope. Recovery
+uses `jobType=payment.bank_reconciliation` and each enabled process emits
+`payment.bank_reconciliation.scheduled` at startup. A tick emits
+`payment.bank_reconciliation.completed` with `candidateCount`,
+`attemptedCount`, `failedCount`, `batchSize` and `durationMs`. Watch
+`payment.bank_reconciliation.failed` for sweep failures,
+`payment.bank_reconciliation.item_failed` for per-item failures and
+`payment.bank_reconciliation.skipped` with `PREVIOUS_SWEEP_RUNNING` for overlap.
+Per-item failure logs use an internal ledger UUID and a sanitized error code.
+A successful recovery tick measures attempts to process receipts. Read the
+monitoring heartbeat and use Admin or the database to verify settlement.
+
+Track ingress event rates separately: `payment.bank_webhook.received`,
+`payment.bank_webhook.duplicate`, `payment.bank_webhook.conflict` and
+`payment.bank_webhook.rejected`. Correlate `http.completed` status codes for
+the Bank webhook route with `payment.bank_settlement.processed` status/reason.
+Alert on authentication failures, conflicts and sustained non-2xx responses;
+duplicate deliveries alone do not mean duplicate money or ticket issuance.
+These event rates describe traffic reaching GoBookNow and cannot establish
+whether the provider has transactions missing from this database.
+
+Monitoring runs after recovery even if recovery failed. It uses
+`jobType=payment.bank_monitoring` and emits the following signals.
+
+| Event | Collector signal |
+| --- | --- |
+| `payment.bank_monitoring.heartbeat` | INFO with aggregate gauges after a complete snapshot, including when counts are zero. |
+| `payment.bank_monitoring.alert` | WARN with reason `BANK_RECONCILIATION_REQUIRED` when any of `staleReceivedCount`, `overdueExceptionCount`, `unresolvedConflictCount`, or `overdueRefundCount` is positive. |
+| `payment.bank_monitoring.failed` | Sanitized ERROR for a failed snapshot. No heartbeat from that run. Unexpected failures use the existing Sentry error path when configured. |
+
+| Gauge fields | Interpretation |
+| --- | --- |
+| `receivedCount`, `staleReceivedCount`, `oldestReceivedAgeSeconds` | Ledger entries still `RECEIVED`. Stale threshold defaults to 300 seconds from `receivedAt`. |
+| `unresolvedExceptionCount`, `overdueExceptionCount`, `latePaymentCount`, `amountMismatchCount` | Exceptions still requiring disposition. The overdue threshold uses receipt age and defaults to 300 seconds. Late and mismatched counts cover unresolved entries. |
+| `unresolvedConflictCount` | Receipts with unresolved delivery conflicts, counted once per ledger entry. |
+| `pendingRefundCount`, `approvedPendingRefundCount`, `overdueRefundCount`, `oldestPendingRefundAgeSeconds` | Outstanding Refund and BankRefund obligations. Approved pending is a subset. The default overdue threshold is 86,400 seconds from `requestedAt`. |
+| `durationMs` | Monitoring snapshot runtime. |
+
+Configure a missing-heartbeat timer for enabled deployments using the configured
+interval (60 seconds by default) with enough margin for scheduling and log
+transport. Three missed intervals is a starting threshold. Track long recovery
+batches and overlap skips: settlement is sequential, so a larger
+batch can take longer than the configured interval even though each database
+transaction is bounded. Set the heartbeat window above the observed complete
+tick runtime and adjust the batch size before increasing worker concurrency.
+Alert on snapshot failures, repeated recovery failures and sustained stale/overdue
+counts. Triage unresolved delivery conflicts even if a payment already
+succeeded. Set a per-environment owner and route alerts to the payment/finance
+queue. Select the latest snapshot per reporter and use the maximum gauge
+across reporters for the same database within the observation window.
+Summing replicas or heartbeat events inflates the counts.
+
+Collector alerts depend on stdout ingestion. Sentry logs and metrics remain
+disabled. Unexpected-error capture adds diagnostics for failures without changing
+the business response. No public health endpoint exposes the job state.
+Only transactions already in the database can appear in these gauges. Test Mode
+API v2 read access is blocked and the job has no provider statement feed.
+Validate the collector, alert routing and missing-heartbeat rule in staging
+before relying on them. External collector/alert delivery is **NOT VERIFIED**.
+
 ## Commands and automation
+
 
 ```powershell
 pnpm --filter backend test

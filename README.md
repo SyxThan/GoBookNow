@@ -100,13 +100,14 @@ Sau khi cập nhật code có migration mới, chạy lại `pnpm --filter backe
 
 Giao diện và đăng ký/đăng nhập local không cần khóa của nhà cung cấp bên ngoài. Để dùng đầy đủ:
 
-- Thanh toán: cấu hình SePay sandbox (`SEPAY_MERCHANT_ID`, `SEPAY_SECRET_KEY`, `SEPAY_IPN_SECRET`) và ba URL kết quả theo `.env.example`. Webhook từ nhà cung cấp cần một địa chỉ backend mà nhà cung cấp truy cập được; `localhost` chỉ dùng trên máy bạn.
+- Hosted Checkout: cấu hình SePay sandbox (`SEPAY_MERCHANT_ID`, `SEPAY_SECRET_KEY`, `SEPAY_IPN_SECRET`) và ba URL kết quả theo `.env.example`. Gateway IPN từ nhà cung cấp cần địa chỉ backend có thể truy cập từ bên ngoài.
+- Bank QR: mặc định tắt tạo QR mới. Dùng tài khoản chính TPBank theo cấu hình backend, receiver HMAC riêng và Admin để đối soát. Xem [runbook Bank QR](docs/payments/SEPAY_BANK_QR_RUNBOOK.md), [API](docs/payments/SEPAY_BANK_QR_API.md) và [cảnh báo](docs/OBSERVABILITY.md#bank-qr-recovery-and-alerts).
 - Upload ảnh dịch vụ: cấu hình các khóa Cloudinary trong backend `.env`.
 - Tài liệu xét duyệt đối tác dùng luồng lưu trữ riêng của backend; không đặt khóa bí mật vào biến `NEXT_PUBLIC_*`.
 
 Seed tạo các role hệ thống và danh mục; **không tạo tài khoản Admin/Vendor hoặc dịch vụ mẫu**. Danh sách trải nghiệm có thể rỗng cho đến khi đối tác được duyệt, xuất bản dịch vụ và mở lịch. Không có tài khoản/mật khẩu mặc định để đăng nhập Admin.
 
-## Thử thanh toán SePay sandbox trên máy local
+## Thử Hosted Checkout SePay sandbox trên máy local
 
 Sandbox vẫn gửi IPN thật để xác nhận booking và cấp vé. Trang SePay báo thành công
 hoặc URL có `return=success` chưa đủ để GoBookNow xác nhận thanh toán.

@@ -811,7 +811,7 @@ Cập nhật 2026-12-01 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M04 Matching và confirmation | [x] | Hoàn thành 2026-11-30. Commit `e2ba026488545696a024b436364874ef0ab0ca48`, [PR #54](https://github.com/SyxThan/GoBookNow/pull/54), merge `1127ee9254addc4a4511d146168ee02a24c85f3c`. CI module PASS, CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46382147078), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46382147141)). |
 | M05 Frontend QR checkout | [x] | Commit `9197cce`, visual fix `a489b5b`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55), merge `27b04bba662d297245dfbb5195c217cafc852feb`. CI module và tích hợp PASS ([Quality](https://github.com/SyxThan/GoBookNow/actions/runs/46432583406), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46432583333), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46432583221)). |
 | M06 Refund và Admin | [x] | Hoàn thành 2026-12-01, `feat/sepay-bank-qr-m06-refund-admin`; commits `14a3287`, `f54f277`, `187534e`. [PR #56](https://github.com/SyxThan/GoBookNow/pull/56), merge `3bde031495fdbcd3f3d7cd029b524a6354aa9ed9`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46489400217), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46489400353), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46489400340)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46491067373), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46491067291), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46491067375)). |
-| M07 Reconciliation, monitoring và rollout | [ ] | Sau M03/M04, xác minh quyền API giao dịch. |
+| M07 Reconciliation, monitoring và rollout | [~] | Bắt đầu 2026-12-01 trên `feat/sepay-bank-qr-m07-reconciliation-rollout` từ `f8bdfb8`. M07a job/monitor/runbook đang triển khai; M07b API provider `[!]` do Test Mode chưa có quyền đọc. |
 | M08 Final verification và bàn giao | [ ] | Sau các module đã tích hợp. |
 
 ### Checklist audit M00
@@ -952,3 +952,22 @@ Các trạng thái chờ CI trong nhật ký bên trên đã được đóng. PR
 Một lượt full visual local bị vô hiệu do agent chính đổi branch trong lúc test chạy: 4 baseline mới tạm vắng nên test ghi ảnh vào working tree. Các ảnh phát sinh đã được lưu riêng trong thư mục tmp, không commit. Đã khôi phục baseline đã commit và chạy lại trên branch ổn định. Kết quả lượt bị vô hiệu không được dùng làm bằng chứng PASS. CI module và integration chạy từ checkout riêng nên không bị ảnh hưởng.
 
 Blocker chuyển tiếp: SePay Test Mode HTTPS/retry/ACK chưa có bằng chứng thực tế và Test Mode chưa có quyền API v2 theo xác nhận người dùng. Không bật production hoặc gửi giao dịch thật. M07 sẽ tách phần độc lập có thể kiểm thử và phần provider verification bị chặn.
+
+Lượt visual local ổn định sau khôi phục đã đạt 204/204, exit 0, với `pnpm --filter frontend exec playwright test --config playwright.visual.config.ts --workers=1 --update-snapshots=none`. Working tree sạch và baseline không bị ghi lại. Kết quả này thay cho lượt local bị vô hiệu, đồng thời bổ sung bằng chứng CI 204/204 ở trên.
+
+### Kế hoạch kỹ thuật M07 — 2026-12-01
+
+- M07a thêm recovery service/scheduler cho ledger `RECEIVED` đã đủ tuổi theo đồng hồ PostgreSQL. Batch nhỏ, cursor `(receivedAt,id)` luân phiên để lỗi lâu không chặn bản ghi khác. Mỗi receipt gọi lại settlement M04, không khóa ledger trước aggregate, không áp dụng dữ kiện API chưa xác minh.
+- Thêm monitor chỉ đọc số đếm và tuổi tồn đọng. Bám đúng quy tắc disposition của Admin, mở lại khi có xung đột mới. Theo dõi RECEIVED cũ, ngoại lệ chưa đối soát, Refund chờ/đã duyệt/quá hạn. Giữ health công khai chỉ báo API/DB, không mở dữ liệu tài chính công khai.
+- File mới: các service/scheduler Bank reconciliation và monitor cùng unit/PostgreSQL tests; runbook thanh toán. File sửa: `payments.module.ts`, logger allowlist và privacy test, `.env.example`, README, observability và tài liệu tiến độ. Không xóa file, không thêm dependency/schema/migration hay endpoint.
+- Config job độc lập với cờ tạo QR và mặc định tắt. Khi rollback tạo QR mới, giữ receiver, đọc attempt và recovery cho attempt cũ. Lỗi job/log/monitor không đổi invariant tài chính và không làm dừng vòng lịch sau.
+- Test: phục hồi receipt đã lưu sau lỗi settlement; grace/expiry; cursor fairness khi có lỗi; tranh chấp sweep/webhook; không ghi lại terminal/disposition; counts cùng latest conflict resolution; Refund age; timer overlap/shutdown; redaction. Root review source/diff, full backend checks và CI trước tích hợp.
+- M07b `[!]`: người dùng xác nhận chưa có quyền đọc API v2 trong Test Mode. Phát hiện giao dịch chưa từng tới webhook và đối chiếu SePay thực tế chưa thể kiểm chứng. Không gọi API production hoặc giả lập kết quả provider thành bằng chứng thật. HTTPS Test Mode, retry/ACK thực tế và rollout production vẫn là cổng bên ngoài.
+
+### Kiểm thử và review M07a — 2026-12-01
+
+- Full backend unit `pnpm --filter backend test`: 458/458. Full PostgreSQL `test:integration`: 152/152. HTTP `test:e2e`: 291/291. Hai DB test mới được guard và áp đủ 26 migration hiện có; M07a không thay đổi schema.
+- Review tìm ra discovery query có thể chậm vô hạn trong lúc DB nghẽn. Đã chuyển clock/candidate/cursor-wrap vào transaction chỉ đọc, timeout statement 5 giây, acquisition 2 giây và transaction 10 giây. Transaction đọc kết thúc trước settlement. Monitor dùng cùng giới hạn và một statement snapshot/count theo giờ DB.
+- Sau bản sửa cuối, backend lint/typecheck/build đạt, 30/30 unit/privacy tập trung và 3/3 PostgreSQL recovery cases đạt. Formatter, diff check và secret scan đạt.
+- Review Security/Architecture cuối không còn finding cản trở M07a. Test bao gồm grace và rollback cờ tạo QR, phục hồi sau receipt đã commit, sweep/webhook cùng tranh khóa, Booking hết hạn, cursor không bị chặn bởi hàng lỗi, context không lẫn giữa receipt, timer overlap/shutdown, disposition và xung đột mở lại, tuổi Refund của cả hai nguồn.
+- Runbook, README và observability đã cập nhật. Provider API v2, HTTPS Test Mode, collector/alert vận hành và rollout ngoài môi trường test vẫn bị chặn hoặc NOT VERIFIED, được ghi tách biệt. Chưa đánh dấu M07a hoàn thành trước CI module và integration.
