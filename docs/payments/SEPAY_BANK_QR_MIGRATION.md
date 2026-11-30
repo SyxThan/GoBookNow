@@ -1,0 +1,839 @@
+# GoBookNow --- Kế hoạch chuyển đổi SePay sang Bank QR
+
+> **Mục tiêu:** Chuyển từ SePay Hosted Checkout sang **VietQR động +
+> SePay Bank Transaction Webhook**, để khách hàng thanh toán ngay trên
+> GoBookNow.\
+> **Cách dùng:** Cập nhật checkbox, người phụ trách, ngày hoàn thành và
+> bằng chứng sau từng công việc. Chỉ đánh dấu hoàn thành khi có
+> test/bằng chứng.
+
+## 1. Thông tin tài liệu
+
+  -----------------------------------------------------------------------
+  Thuộc tính                          Giá trị
+  ----------------------------------- -----------------------------------
+  Dự án                               GoBookNow
+
+  Phương án                           `BANK_QR`
+
+  Provider                            SePay
+
+  Nhánh đề xuất                       `feat/sepay-bank-qr`
+
+  Trạng thái                          Draft --- chờ audit repository và
+                                      chốt quyết định dòng tiền
+
+  Ngày tạo                            2026-11-30
+
+  Người phụ trách                     Chưa phân công
+  -----------------------------------------------------------------------
+
+**Quy ước:** `[ ]` Chưa bắt đầu · `[~]` Đang thực hiện · `[x]` Hoàn
+thành · `[!]` Bị chặn/cần quyết định · `[>]` Hoãn/ngoài MVP.
+
+Khi cập nhật, ghi rõ người thực hiện, ngày cập nhật và link
+PR/commit/test report.
+
+## 2. Mục tiêu, phạm vi và nguyên tắc
+
+### Mục tiêu
+
+-   [ ] Khách hàng xem QR ngay trên trang checkout GoBookNow, không
+    redirect sang Hosted Checkout.
+-   [ ] QR chứa đúng tài khoản nhận, số tiền và mã chuyển khoản riêng
+    của từng `PaymentAttempt`.
+-   [ ] SePay gửi Bank Transaction Webhook về backend.
+-   [ ] Backend xác thực, lưu, chống trùng và đối soát giao dịch trước
+    khi xác nhận Payment.
+-   [ ] Booking/Reservation chỉ được xác nhận khi còn hiệu lực và đáp
+    ứng đầy đủ invariant.
+-   [ ] Giao dịch muộn, sai nội dung, thiếu/thừa tiền được lưu để xử lý.
+-   [ ] Refund có audit trail; tổng Refund thành công không vượt
+    Payment.
+-   [ ] Hosted Checkout/IPN cũ tiếp tục hoạt động với attempt đã tạo
+    trước cutover.
+-   [ ] Có reconciliation để phát hiện giao dịch bị bỏ lỡ webhook.
+
+### Ngoài phạm vi MVP
+
+-   [ ] Tự động payout cho Vendor.
+-   [ ] Tự động chuyển khoản Refund nếu chưa xác minh API payout.
+-   [ ] Hỗ trợ nhiều tài khoản Vendor ngay trong đợt đầu.
+-   [ ] Xóa ngay code/schema Hosted Checkout.
+
+### Nguyên tắc bất biến
+
+1.  Backend là nguồn sự thật duy nhất về trạng thái thanh toán.
+2.  Không xác nhận Payment dựa trên QR, redirect URL hoặc dữ liệu
+    client.
+3.  Một provider transaction chỉ được xử lý một lần.
+4.  Không xác nhận Payment/Booking hoặc phát hành Ticket hai lần.
+5.  Không hồi sinh Booking đã hết hạn vì webhook đến muộn.
+6.  Không phát hành Ticket trước khi xác nhận hợp lệ.
+7.  Không xóa lịch sử PaymentAttempt, provider transaction, Refund hoặc
+    webhook.
+8.  Migration ưu tiên additive; legacy chỉ được loại bỏ sau khi không
+    còn phụ thuộc.
+
+## 3. Kiến trúc hiện tại và kiến trúc đích
+
+### 3.1. Hosted Checkout hiện tại --- baseline cần xác minh
+
+``` text
+Customer -> GoBookNow Checkout
+         -> Backend tạo Payment / PaymentAttempt
+         -> Backend tạo signed formFields
+         -> Frontend POST/redirect sang SePay Hosted Checkout
+         -> Khách thanh toán
+         -> SePay IPN -> Backend
+         -> Đối soát -> Payment / Booking / Reservation
+         -> Ticket
+```
+
+Đây là baseline được ghi nhận trong tài liệu/trao đổi dự án. Giai đoạn 0
+phải xác minh endpoint, DTO, enum, schema và luồng thực tế trong
+repository.
+
+### 3.2. Bank QR mục tiêu
+
+``` text
+Customer -> GoBookNow Checkout
+         -> Backend tạo/đọc Payment và tạo PaymentAttempt
+         -> Tạo mã chuyển khoản riêng + QR data
+         -> Frontend hiển thị QR, tài khoản, amount, nội dung
+         -> Khách quét QR bằng app ngân hàng
+         -> Tiền vào tài khoản đã liên kết SePay
+         -> SePay Bank Transaction Webhook
+         -> Backend xác thực + deduplicate + lưu giao dịch
+         -> Matching reference / account / amount
+              |-- Hợp lệ, Booking còn HELD -> Atomic confirmation -> Ticket
+              `-- Muộn/sai/thiếu/thừa -> Unmatched / cần đối soát
+```
+
+### 3.3. Thành phần kiến trúc đề xuất
+
+  -------------------------------------------------------------------------
+  Thành phần                            Trách nhiệm
+  ------------------------------------- -----------------------------------
+  `PaymentService`                      Điều phối Payment và PaymentAttempt
+
+  `SePayHostedCheckoutAdapter`          Xử lý attempt Hosted Checkout cũ
+
+  `SePayBankQrAdapter`                  Sinh mã chuyển khoản và QR
+
+  `BankWebhookController`               Nhận Bank Transaction Webhook
+
+  `PaymentProviderTransactionService`   Lưu provider transaction, chống
+                                        trùng
+
+  `PaymentMatchingService`              Đối soát reference, account, amount
+
+  `PaymentConfirmationService`          Atomic xác nhận
+                                        Payment/Booking/Reservation
+
+  `BookingExpirationService`            Hết hạn hold theo quy tắc hiện tại
+
+  `RefundService`                       Tính và quản lý Refund
+
+  `ReconciliationJob`                   Đối chiếu giao dịch SePay với DB
+  -------------------------------------------------------------------------
+
+Tên class trên là đề xuất, không mặc định đã tồn tại trong code.
+
+## 4. Quyết định cần chốt trước khi triển khai
+
+  -----------------------------------------------------------------------------------
+  ID             Quyết định       Đề xuất ban đầu       Trạng thái     Ghi chú
+  -------------- ---------------- --------------------- -------------- --------------
+  D-01           Tài khoản nhận   Một tài khoản trung   \[!\]          
+                 tiền             tâm nếu phù hợp mô                   
+                                  hình kinh doanh và                   
+                                  điều kiện ngân                       
+                                  hàng/SePay                           
+
+  D-02           Ngân hàng/loại   Xác minh có nhận được \[!\]          
+                 tài khoản        Bank Transaction                     
+                                  Webhook cho loại QR                  
+                                  dự kiến                              
+
+  D-03           QR               VietQR động, có       \[ \]          
+                                  amount và nội dung                   
+                                  chuyển khoản                         
+
+  D-04           Mã chuyển khoản  Duy nhất theo từng    \[ \]          
+                                  PaymentAttempt                       
+
+  D-05           Hạn QR           Dùng chung hạn        \[ \]          
+                                  Booking/Reservation                  
+                                  hiện tại                             
+
+  D-06           Thiếu/thừa tiền  Không tự xác nhận;    \[ \]          
+                                  lưu và đưa vào đối                   
+                                  soát                                 
+
+  D-07           Thanh toán muộn  Không hồi sinh        \[ \]          
+                                  Booking; ghi nhận                    
+                                  nghĩa vụ Refund/đối                  
+                                  soát                                 
+
+  D-08           Refund MVP       Chuyển khoản thủ công \[ \]          
+                                  có audit                             
+
+  D-09           Cutover          Feature flag cho      \[ \]          
+                                  attempt mới, giữ IPN                 
+                                  cũ cho attempt cũ                    
+
+  D-10           Reconciliation   Đối soát định kỳ bằng \[ \]          
+                                  API giao dịch phù hợp                
+  -----------------------------------------------------------------------------------
+
+### 4.1. Xác minh sản phẩm/tài khoản SePay
+
+-   [ ] Xác minh tài khoản ngân hàng nhận tiền đã liên kết SePay.
+-   [ ] Xác minh loại tài khoản và loại QR có hỗ trợ Bank Transaction
+    Webhook.
+-   [ ] Phân biệt rõ Bank Transaction Webhook với Gateway IPN.
+-   [ ] Xác minh cơ chế auth thực tế: HMAC-SHA256, API Key hoặc cấu hình
+    khác.
+-   [ ] Xác minh payload, kiểu dữ liệu transaction ID, reference và nội
+    dung chuyển khoản.
+-   [ ] Xác minh retry, timeout và response ACK.
+-   [ ] Kiểm thử trên môi trường test/sandbox.
+-   [ ] Không commit secret hoặc thông tin nhạy cảm.
+
+## 5. Tác động tới các domain
+
+### 5.1. Payment
+
+**Định hướng:** giữ `Payment` là nghĩa vụ thanh toán gắn với Booking;
+không tạo Payment mới chỉ vì thay phương thức.
+
+-   [ ] Audit quan hệ Payment--Booking.
+-   [ ] Audit trạng thái Payment và invariant hiện có.
+-   [ ] Xác nhận amount dùng kiểu số nguyên phù hợp VND, không dùng
+    floating point.
+-   [ ] Đảm bảo tổng Refund SUCCESS không vượt Payment amount.
+-   [ ] Giữ snapshot gross/discount/commission/vendor amount nếu hiện
+    có.
+
+### 5.2. PaymentAttempt
+
+Đây là domain chịu tác động lớn nhất. Dữ liệu cần có hoặc được biểu diễn
+tương đương:
+
+  Dữ liệu                 Mục đích
+  ----------------------- ---------------------------------------------
+  `provider`              `SEPAY`
+  `method`                Phân biệt `HOSTED_CHECKOUT` và `BANK_QR`
+  `merchantReference`     Mã chuyển khoản riêng của attempt
+  `amount` / `currency`   Số tiền phải nhận tại thời điểm tạo attempt
+  `expiresAt`             Hạn thanh toán
+  Bank account snapshot   Tài khoản nhận tại thời điểm tạo QR
+  QR data/URL             Dữ liệu dựng QR nếu cần lưu
+  `metadata`              Dữ liệu bổ sung, không chứa secret
+
+-   [ ] Đọc schema hiện tại trước khi thêm field.
+-   [ ] Tái sử dụng `merchantReference` nếu đúng ý nghĩa; tránh field
+    trùng.
+-   [ ] Mỗi attempt mới có mã khác attempt cũ.
+-   [ ] Không tái sử dụng mã của attempt hết hạn.
+-   [ ] Không lưu API key/HMAC secret trong metadata.
+
+### 5.3. Bank transaction từ SePay
+
+Cần có nơi lưu giao dịch provider trước khi xử lý nghiệp vụ. Có thể mở
+rộng webhook/log hiện tại hoặc tạo bảng riêng sau khi audit schema.
+
+Các dữ liệu cần xem xét:
+
+-   [ ] Provider và provider transaction ID (chuỗi opaque, UNIQUE).
+-   [ ] Tài khoản nhận/sub-account.
+-   [ ] Chiều giao dịch (tiền vào/ra).
+-   [ ] Số tiền thực nhận.
+-   [ ] Nội dung chuyển khoản gốc và mã giao dịch ngân hàng.
+-   [ ] Thời điểm giao dịch.
+-   [ ] PaymentAttempt được match (nullable).
+-   [ ] Trạng thái matching.
+-   [ ] Payload gốc đã được lọc dữ liệu nhạy cảm.
+-   [ ] Thời điểm nhận webhook và trạng thái xử lý.
+
+Trạng thái matching gợi ý: `RECEIVED`, `MATCHED`, `UNMATCHED`,
+`AMOUNT_MISMATCH`, `WRONG_DIRECTION`, `WRONG_ACCOUNT`, `LATE_PAYMENT`,
+`MANUAL_REVIEW`. Chỉ tạo enum sau khi đối chiếu convention hiện tại.
+
+### 5.4. Booking và Reservation
+
+-   [ ] Giữ state machine hiện tại.
+-   [ ] Chỉ xác nhận khi PaymentAttempt hợp lệ và Booking/Reservation
+    còn hiệu lực.
+-   [ ] Kiểm tra hạn bằng thời gian backend/DB, không tin đồng hồ
+    client.
+-   [ ] Xử lý webhook và expiration cạnh tranh bằng
+    transaction/locking/recheck.
+-   [ ] Không trừ capacity lần hai nếu Reservation đã giữ capacity.
+-   [ ] Không phát hành Ticket khi Booking chưa CONFIRMED.
+-   [ ] Giao dịch muộn phải được lưu nhưng không hồi sinh Booking.
+-   [ ] Đảm bảo slot đã được cấp cho Booking khác không bị xác nhận
+    trùng.
+
+### 5.5. Refund
+
+-   [ ] Giữ cách tính theo từng BookingItem và cancellation policy
+    snapshot hiện tại.
+-   [ ] Giữ FULL/PARTIAL nếu mô hình hiện tại đang dùng.
+-   [ ] Tách duyệt Refund khỏi xác nhận tiền đã thực sự được hoàn.
+-   [ ] Refund SUCCESS cần bằng chứng chuyển tiền/đối soát.
+-   [ ] Lưu người duyệt, người thực hiện, thời gian và mã tham chiếu.
+-   [ ] Tổng Refund SUCCESS không vượt Payment amount.
+-   [ ] Không giả định Bank Transaction Webhook là API chuyển tiền ra.
+
+### 5.6. Commission và Vendor
+
+-   [ ] Giữ snapshot `gross`, `discount`, `platform_fee`,
+    `vendor_amount` nếu có.
+-   [ ] Không tính lại commission lịch sử theo tỷ lệ hiện tại.
+-   [ ] Chốt tiền vào tài khoản nền tảng hay tài khoản riêng Vendor.
+-   [ ] Xác định khoản phải trả Vendor và điều chỉnh khi Refund.
+-   [ ] Không triển khai payout tự động nếu chưa xác minh API/chính
+    sách.
+
+## 6. Lộ trình triển khai
+
+> Chỉ chuyển giai đoạn khi đạt Definition of Done (DoD) và có bằng
+> chứng. Thêm người phụ trách, ngày và link commit/test report trong
+> bảng.
+
+### Giai đoạn 0 --- Audit repository và đóng băng baseline
+
+**Mục tiêu:** hiểu chính xác code hiện tại trước khi thiết kế migration.
+
+  ID     Công việc                                   Trạng thái   Người phụ trách   Bằng chứng
+  ------ ------------------------------------------- ------------ ----------------- ------------
+  0.1    Xác định branch, commit và working tree     \[ \]                          
+  0.2    Đọc Prisma schema/migrations Payment        \[ \]                          
+  0.3    Đọc Booking, Reservation, Refund, Ticket    \[ \]                          
+  0.4    Đọc SePay controller/service/adapter        \[ \]                          
+  0.5    Đọc IPN authentication và handler           \[ \]                          
+  0.6    Đọc confirmation/idempotency/locking        \[ \]                          
+  0.7    Đọc hold, expiration và capacity release    \[ \]                          
+  0.8    Đọc Refund calculation và Admin workflow    \[ \]                          
+  0.9    Đọc checkout, payment result và polling     \[ \]                          
+  0.10   Chạy và ghi baseline unit/integration/E2E   \[ \]                          
+  0.11   Vẽ sequence diagram thực tế và invariant    \[ \]                          
+  0.12   Chốt quyết định D-01 đến D-10               \[ \]                          
+
+**DoD Giai đoạn 0**
+
+-   [ ] Có danh sách file/module thực tế cần sửa.
+-   [ ] Có sơ đồ Hosted Checkout hiện tại.
+-   [ ] Có danh sách enum, field, index và unique constraint.
+-   [ ] Có kết quả test baseline (không ghi test chưa chạy).
+-   [ ] Xác định cách xử lý duplicate webhook, late payment và
+    expiration race.
+-   [ ] Không thay đổi code/schema trong giai đoạn audit.
+
+**Đầu ra đề xuất:** `docs/payments/SEPAY_BANK_QR_AUDIT.md`.
+
+### Giai đoạn 1 --- Domain design và migration additive
+
+  ID    Công việc                                   Trạng thái   Người phụ trách   Bằng chứng
+  ----- ------------------------------------------- ------------ ----------------- ------------
+  1.1   Chốt PaymentAttempt cho hai method          \[ \]                          
+  1.2   Chốt mã chuyển khoản và bank snapshot       \[ \]                          
+  1.3   Chốt bảng lưu provider transaction          \[ \]                          
+  1.4   Unique constraint provider transaction ID   \[ \]                          
+  1.5   Index phục vụ matching/reconciliation       \[ \]                          
+  1.6   Viết migration additive                     \[ \]                          
+  1.7   Test migration trên DB có dữ liệu           \[ \]                          
+  1.8   Kiểm tra forward recovery/rollback plan     \[ \]                          
+  1.9   Cập nhật DTO, validation và API contract    \[ \]                          
+
+**DoD**
+
+-   [ ] Migration không xóa/đổi nghĩa Hosted Checkout cũ.
+-   [ ] Attempt cũ vẫn đọc được.
+-   [ ] Unique constraint ngăn provider transaction trùng.
+-   [ ] Có test schema/migration.
+-   [ ] Không lưu secret trong metadata/log.
+
+### Giai đoạn 2 --- Backend Bank QR và Webhook
+
+  ID     Công việc                                         Trạng thái   Người phụ trách   Bằng chứng
+  ------ ------------------------------------------------- ------------ ----------------- ------------
+  2.1    Tạo Bank QR adapter                               \[ \]                          
+  2.2    Sinh mã chuyển khoản duy nhất/attempt             \[ \]                          
+  2.3    Sinh QR động từ cấu hình tài khoản                \[ \]                          
+  2.4    Snapshot amount/reference/account/expiresAt       \[ \]                          
+  2.5    Tạo endpoint khởi tạo Bank QR                     \[ \]                          
+  2.6    Tạo Bank Webhook Controller riêng                 \[ \]                          
+  2.7    Xác thực webhook theo cấu hình thực tế            \[ \]                          
+  2.8    Validate chiều giao dịch và tài khoản nhận        \[ \]                          
+  2.9    Persist transaction trước ACK                     \[ \]                          
+  2.10   Deduplicate bằng unique provider transaction ID   \[ \]                          
+  2.11   Matching theo reference và amount                 \[ \]                          
+  2.12   Xử lý thiếu/thừa tiền và unmatched                \[ \]                          
+  2.13   Tái sử dụng confirmation service an toàn          \[ \]                          
+  2.14   Xử lý duplicate/concurrent webhook                \[ \]                          
+  2.15   Xử lý late payment/expiration race                \[ \]                          
+  2.16   Logging có redaction                              \[ \]                          
+  2.17   Unit/integration tests                            \[ \]                          
+
+**DoD**
+
+-   [ ] Webhook hợp lệ xác nhận Payment đúng một lần.
+-   [ ] Webhook sai auth không thay đổi trạng thái tài chính.
+-   [ ] Webhook lặp không phát hành Ticket trùng.
+-   [ ] Sai reference/amount/account/direction không auto-confirm.
+-   [ ] Late payment không hồi sinh Booking.
+-   [ ] ACK đúng hợp đồng SePay sau khi lưu dữ liệu an toàn.
+-   [ ] Có test concurrency và rollback transaction.
+
+### Giai đoạn 3 --- Frontend QR Checkout
+
+  ID     Công việc                             Trạng thái   Người phụ trách   Bằng chứng
+  ------ ------------------------------------- ------------ ----------------- ------------
+  3.1    Checkout gọi endpoint Bank QR         \[ \]                          
+  3.2    Hiển thị QR và tài khoản nhận         \[ \]                          
+  3.3    Hiển thị số tiền chính xác            \[ \]                          
+  3.4    Hiển thị nội dung chuyển khoản        \[ \]                          
+  3.5    Nút copy tài khoản/nội dung           \[ \]                          
+  3.6    Countdown lấy từ expiresAt backend    \[ \]                          
+  3.7    Polling payment status                \[ \]                          
+  3.8    UI pending/success/expired            \[ \]                          
+  3.9    Hướng dẫn late payment/sai nội dung   \[ \]                          
+  3.10   Xử lý refresh/back/đóng tab           \[ \]                          
+  3.11   Responsive/accessibility tests        \[ \]                          
+
+**DoD**
+
+-   [ ] Bank QR không redirect Hosted Checkout.
+-   [ ] Không có trạng thái thành công giả từ client.
+-   [ ] Refresh không tạo attempt mới ngoài ý muốn.
+-   [ ] Countdown không phụ thuộc đồng hồ client.
+-   [ ] UI phân biệt pending/success/expired/cần hỗ trợ.
+-   [ ] E2E xác minh amount/reference hiển thị đúng.
+
+### Giai đoạn 4 --- Refund và Admin reconciliation
+
+  ID     Công việc                                     Trạng thái   Người phụ trách   Bằng chứng
+  ------ --------------------------------------------- ------------ ----------------- ------------
+  4.1    Audit Refund và policy snapshot               \[ \]                          
+  4.2    Tách duyệt Refund khỏi xác nhận chuyển tiền   \[ \]                          
+  4.3    Ghi nhận hoàn tiền thủ công                   \[ \]                          
+  4.4    Lưu mã tham chiếu/bằng chứng                  \[ \]                          
+  4.5    Admin xem unmatched transaction               \[ \]                          
+  4.6    Admin xem mismatch/late payment               \[ \]                          
+  4.7    Xử lý match thủ công có kiểm soát             \[ \]                          
+  4.8    Audit người duyệt/người thực hiện             \[ \]                          
+  4.9    Chặn tổng Refund SUCCESS vượt Payment         \[ \]                          
+  4.10   Test Refund full/partial và retry             \[ \]                          
+
+**DoD**
+
+-   [ ] Refund SUCCESS có bằng chứng tiền đã được hoàn.
+-   [ ] Duyệt yêu cầu không tự động đồng nghĩa đã hoàn tiền.
+-   [ ] Tổng Refund SUCCESS không vượt Payment amount.
+-   [ ] Admin điều tra được unmatched và late payment.
+-   [ ] Mọi thao tác thủ công có audit trail.
+
+### Giai đoạn 5 --- Sandbox, reconciliation, rollout và rollback
+
+  ID     Công việc                                      Trạng thái   Người phụ trách   Bằng chứng
+  ------ ---------------------------------------------- ------------ ----------------- ------------
+  5.1    Cấu hình SePay test/sandbox                    \[ \]                          
+  5.2    Kiểm tra QR với ngân hàng phù hợp              \[ \]                          
+  5.3    Kiểm tra webhook end-to-end                    \[ \]                          
+  5.4    Kiểm tra timeout/retry/mất kết nối             \[ \]                          
+  5.5    Xây dựng reconciliation job                    \[ \]                          
+  5.6    Đối chiếu SePay với DB                         \[ \]                          
+  5.7    Bật feature flag cho attempt mới               \[ \]                          
+  5.8    Giữ IPN cũ cho Hosted Checkout cũ              \[ \]                          
+  5.9    Theo dõi unmatched/duplicate/late/refund       \[ \]                          
+  5.10   Chốt điều kiện ngừng tạo Hosted Checkout mới   \[ \]                          
+  5.11   Diễn tập rollback                              \[ \]                          
+  5.12   Cập nhật README/runbook/env docs               \[ \]                          
+
+**DoD**
+
+-   [ ] Sandbox E2E đạt.
+-   [ ] Có reconciliation và báo cáo giao dịch chưa khớp.
+-   [ ] Có monitoring/alert tối thiểu.
+-   [ ] Hosted Checkout attempt cũ vẫn xử lý được.
+-   [ ] Rollback plan đã diễn tập.
+-   [ ] Có phê duyệt kỹ thuật và nghiệp vụ trước production.
+
+## 7. API contract đề xuất
+
+> Endpoint dưới đây là đề xuất, không phải endpoint đã được xác minh.
+> Giai đoạn 0 phải kiểm tra route hiện tại trước khi quyết định tạo mới
+> hay mở rộng.
+
+  --------------------------------------------------------------------------------------------
+  Method                  Endpoint đề xuất                             Chức năng
+  ----------------------- -------------------------------------------- -----------------------
+  POST                    `/api/v1/payments/sepay/bank-qr`             Tạo attempt và trả dữ
+                                                                       liệu QR
+
+  GET                     Payment status endpoint hiện có              Frontend polling
+
+  POST                    `/api/v1/webhooks/sepay/bank-transactions`   Nhận Bank Transaction
+                                                                       Webhook
+
+  POST                    `/api/v1/webhooks/sepay/ipn`                 Giữ IPN Hosted Checkout
+                                                                       cũ
+  --------------------------------------------------------------------------------------------
+
+### Response minh họa
+
+``` json
+{
+  "paymentId": "payment-id",
+  "attemptId": "attempt-id",
+  "method": "BANK_QR",
+  "amount": 250000,
+  "currency": "VND",
+  "bankAccount": {
+    "bankName": "BANK_NAME",
+    "accountNumber": "ACCOUNT_NUMBER",
+    "accountName": "ACCOUNT_NAME"
+  },
+  "transferContent": "GBKXXXXXXXX",
+  "qrUrl": "QR_URL",
+  "expiresAt": "2026-11-30T10:10:00Z"
+}
+```
+
+`amount`, `transferContent`, `bankAccount`, `expiresAt` phải do backend
+xác định từ dữ liệu tin cậy. Không nhận amount từ frontend làm nguồn sự
+thật. Không trả secret cho client.
+
+## 8. Quy tắc matching và xác nhận
+
+Chỉ auto-confirm khi **tất cả** điều kiện đúng:
+
+-   [ ] Webhook xác thực hợp lệ.
+-   [ ] Giao dịch là tiền vào.
+-   [ ] Tài khoản nhận đúng cấu hình.
+-   [ ] Provider transaction ID chưa được xử lý.
+-   [ ] Reference khớp chính xác một PaymentAttempt.
+-   [ ] Amount thực nhận bằng chính xác amount phải thu.
+-   [ ] Attempt đang ở trạng thái có thể thanh toán.
+-   [ ] Booking đang chờ thanh toán.
+-   [ ] Reservation còn HELD và chưa hết hạn.
+-   [ ] Capacity/invariant nghiệp vụ vẫn hợp lệ.
+
+Sau đó cập nhật trong transaction phù hợp:
+
+``` text
+PaymentAttempt -> SUCCEEDED
+Payment        -> SUCCEEDED
+Booking        -> CONFIRMED
+Reservation    -> CONFIRMED
+Ticket         -> ISSUE
+```
+
+Tên trạng thái phải đối chiếu enum thực tế, không tự giả định.
+
+  -----------------------------------------------------------------------
+  Tình huống                          Hành động
+  ----------------------------------- -----------------------------------
+  Reference + amount đúng, Booking    Auto-confirm nếu toàn bộ invariant
+  còn hạn                             đúng
+
+  Reference không tồn tại             Lưu UNMATCHED, Admin kiểm tra
+
+  Thiếu tiền                          Không confirm, AMOUNT_MISMATCH
+
+  Thừa tiền                           Không tự xử lý phần thừa; đối soát
+
+  Giao dịch tiền ra                   Không xác nhận Payment
+
+  Sai tài khoản                       Không auto-confirm
+
+  Transaction ID đã nhận              Không xử lý lần hai
+
+  Attempt hết hạn                     Ghi nhận LATE_PAYMENT, không hồi
+                                      sinh Booking
+
+  Booking đã được xác nhận bởi giao   Không xác nhận lần hai; đối soát
+  dịch khác                           khoản dư
+
+  Không thể lưu DB                    Không ACK thành công; xử lý theo
+                                      retry contract
+  -----------------------------------------------------------------------
+
+## 9. Kế hoạch kiểm thử
+
+### Unit tests
+
+-   [ ] Sinh mã chuyển khoản duy nhất.
+-   [ ] Sinh QR đúng amount/reference/account.
+-   [ ] Validate payload và auth.
+-   [ ] Matching đúng/sai reference.
+-   [ ] Amount thiếu/thừa.
+-   [ ] Sai account/direction.
+-   [ ] Duplicate transaction ID.
+-   [ ] Late payment.
+-   [ ] Refund amount invariant.
+-   [ ] Redaction secret/dữ liệu nhạy cảm.
+
+### Integration tests
+
+-   [ ] Tạo PaymentAttempt Bank QR.
+-   [ ] Persist provider transaction.
+-   [ ] Webhook hợp lệ xác nhận Payment/Booking.
+-   [ ] Webhook lặp không tạo Ticket trùng.
+-   [ ] Hai webhook đồng thời chỉ xác nhận một lần.
+-   [ ] Webhook cạnh tranh Booking expiration.
+-   [ ] Rollback khi một bước xác nhận lỗi.
+-   [ ] Refund full/partial và thao tác lặp.
+-   [ ] Legacy IPN vẫn xử lý attempt Hosted Checkout cũ.
+
+### E2E tests
+
+-   [ ] Customer tạo Booking Hold.
+-   [ ] Customer mở checkout và nhìn thấy QR.
+-   [ ] Synthetic webhook được gửi đến backend thật trong môi trường
+    test.
+-   [ ] UI polling chuyển trạng thái thành công.
+-   [ ] Ticket được phát hành đúng một lần.
+-   [ ] Client giả mạo success không thể xác nhận Booking.
+-   [ ] Booking hết hạn trước khi webhook đến.
+-   [ ] Refresh vẫn hiển thị đúng attempt.
+-   [ ] Mobile hiển thị đầy đủ QR và nội dung chuyển khoản.
+
+**Quy tắc:** không dùng giao dịch production trong CI; dùng
+fixture/mock/sandbox; không commit secret hoặc QR có thông tin nhạy cảm;
+test phải dùng DB/Redis cô lập.
+
+## 10. Rollout và rollback
+
+### Rollout
+
+1.  Deploy migration additive.
+2.  Deploy backend hỗ trợ cả Hosted Checkout và Bank QR.
+3.  Deploy Bank Webhook receiver.
+4.  Kiểm tra health, logs và cấu hình secrets.
+5.  Bật feature flag cho nhóm nội bộ.
+6.  Kiểm tra sandbox end-to-end.
+7.  Mở rộng có kiểm soát.
+8.  Tiếp tục xử lý Hosted Checkout attempt cũ bằng IPN cũ.
+9.  Chỉ ngừng tạo attempt Hosted Checkout mới khi đã đánh giá các luồng
+    phụ thuộc.
+10. Theo dõi reconciliation và Refund sau cutover.
+
+### Rollback
+
+-   [ ] Tắt feature flag tạo Bank QR attempt mới.
+-   [ ] Không xóa Bank QR attempt/provider transaction đã tạo.
+-   [ ] Giữ Bank Webhook receiver để xử lý tiền khách đã chuyển.
+-   [ ] Giữ Hosted Checkout IPN cho attempt cũ.
+-   [ ] Chỉ bật lại Hosted Checkout cho attempt mới nếu legacy vẫn an
+    toàn.
+-   [ ] Tiếp tục reconciliation Bank QR pending/unmatched.
+-   [ ] Đối soát khoản tiền đã vào tài khoản trước khi đóng incident.
+-   [ ] Ghi nguyên nhân, ảnh hưởng và biện pháp khắc phục.
+
+**Không rollback bằng cách xóa migration hoặc xóa dữ liệu giao dịch.**
+Rollback ứng dụng phải giữ khả năng đọc/xử lý mọi attempt đã tạo.
+
+### Điều kiện ngừng Hosted Checkout legacy
+
+-   [ ] Không còn attempt Hosted Checkout có thể nhận thanh toán, hoặc
+    đã có quy trình được phê duyệt.
+-   [ ] Không còn IPN legacy cần xử lý.
+-   [ ] Đã đối soát các khoản tiền trong giai đoạn chuyển tiếp.
+-   [ ] Có phê duyệt kỹ thuật và nghiệp vụ.
+-   [ ] Có kế hoạch lưu trữ audit và cleanup riêng.
+
+## 11. Monitoring và vận hành
+
+  Chỉ số                       Ý nghĩa
+  ---------------------------- ------------------------------
+  Bank webhook received        Số webhook nhận được
+  Authentication failures      Webhook xác thực thất bại
+  Duplicate transactions       Giao dịch lặp
+  Matched transactions         Giao dịch khớp tự động
+  Unmatched transactions       Giao dịch chưa khớp
+  Amount mismatch              Thiếu/thừa tiền
+  Late payments                Giao dịch đến sau hạn
+  Confirmation failures        Lỗi xác nhận Payment/Booking
+  Reconciliation differences   Sai lệch giữa SePay và DB
+  Refund pending/failed        Refund cần xử lý
+
+-   [ ] Cảnh báo webhook lỗi tăng bất thường.
+-   [ ] Cảnh báo unmatched tồn đọng.
+-   [ ] Cảnh báo reconciliation chênh lệch.
+-   [ ] Log correlation giữa transaction, attempt, payment và booking.
+-   [ ] Không log secret hoặc thông tin ngân hàng không cần thiết.
+-   [ ] Có runbook webhook downtime.
+-   [ ] Có người phụ trách đối soát và Refund.
+
+## 12. Theo dõi tiến độ tổng hợp
+
+  ----------------------------------------------------------------------------
+  Giai đoạn        Trạng thái  Bắt đầu     Kết thúc    Người phụ   Link bằng
+                                                       trách       chứng
+  ---------------- ----------- ----------- ----------- ----------- -----------
+  0\. Audit        \[ \]                                           
+  repository                                                       
+
+  1\. Domain &     \[ \]                                           
+  migration                                                        
+
+  2\. Backend Bank \[ \]                                           
+  QR/Webhook                                                       
+
+  3\. Frontend QR  \[ \]                                           
+  Checkout                                                         
+
+  4\. Refund &     \[ \]                                           
+  Admin                                                            
+  reconciliation                                                   
+
+  5\. Sandbox &    \[ \]                                           
+  rollout                                                          
+  ----------------------------------------------------------------------------
+
+### Blocker / vấn đề đang mở
+
+  -----------------------------------------------------------------------
+  Ngày        Vấn đề      Ảnh hưởng   Người xử lý Trạng thái  Cách giải
+                                                              quyết
+  ----------- ----------- ----------- ----------- ----------- -----------
+                                                              
+
+  -----------------------------------------------------------------------
+
+### Nhật ký cập nhật
+
+  Ngày         Người cập nhật   Nội dung thay đổi           Commit/PR/Test report
+  ------------ ---------------- --------------------------- -----------------------
+  2026-11-30                    Khởi tạo kế hoạch Bank QR   
+
+## 13. Cấu trúc tài liệu đề xuất trong repository
+
+``` text
+docs/
+└── payments/
+    ├── SEPAY_BANK_QR_MIGRATION.md
+    ├── SEPAY_BANK_QR_AUDIT.md
+    ├── SEPAY_BANK_QR_API.md
+    ├── SEPAY_BANK_QR_RUNBOOK.md
+    └── decisions/
+        └── ADR-XXX-sepay-bank-qr.md
+```
+
+Nếu repository đã có cấu trúc docs/tài liệu payment tương đương, hãy
+tuân theo cấu trúc hiện có để tránh tạo tài liệu trùng.
+
+## 14. Prompt khởi động Codex --- chỉ thực hiện Giai đoạn 0
+
+``` text
+Bạn đang làm việc trên dự án GoBookNow.
+
+Mục tiêu dài hạn: chuyển SePay từ Hosted Checkout sang Bank QR
+(VietQR động) + SePay Bank Transaction Webhook để khách thanh toán
+ngay trên GoBookNow.
+
+Lần này CHỈ thực hiện GIAI ĐOẠN 0 — AUDIT REPOSITORY.
+Không sửa code, không tạo migration, không thay đổi schema, không push,
+không merge và không deploy.
+
+Đọc docs/payments/SEPAY_BANK_QR_MIGRATION.md và tạo báo cáo:
+docs/payments/SEPAY_BANK_QR_AUDIT.md
+
+Kiểm tra:
+1. Prisma schema/migrations: Payment, PaymentAttempt, Booking,
+   Reservation, Refund, Ticket, webhook/provider transaction.
+2. Hosted Checkout initiation, signed formFields, paymentUrl,
+   IPN authentication và handler.
+3. Payment confirmation, idempotency, transaction/locking.
+4. Booking Hold, expiration, capacity release và late payment.
+5. Refund calculation, approval, processing và commission snapshot.
+6. Frontend checkout, payment result, polling, Admin transactions.
+7. Unit/integration/E2E tests và cách chạy.
+
+Báo cáo phải ghi:
+- File path và symbol/class/function thực tế.
+- Luồng hiện tại theo từng bước.
+- Quan hệ schema, enum, field, unique/index và invariant.
+- Test baseline đã chạy và kết quả; không tuyên bố test chưa chạy.
+- Thành phần có thể tái sử dụng.
+- Thành phần cần thay đổi để hỗ trợ BANK_QR.
+- Rủi ro duplicate webhook, concurrent confirmation,
+  expiration race, late payment, unmatched và Refund.
+- Quyết định còn thiếu, nhất là tài khoản trung tâm hay tài khoản Vendor.
+- Danh sách file dự kiến thay đổi theo từng giai đoạn.
+
+Phân biệt rõ:
+A. Đã xác minh từ code.
+B. Suy luận từ kiến trúc.
+C. Chưa xác minh/cần quyết định.
+
+Không tự giả định enum, endpoint, field hoặc trạng thái.
+Không tạo code trong giai đoạn audit.
+Kết thúc bằng checklist DoD Giai đoạn 0 và đề xuất bước tiếp theo.
+```
+
+## 15. Tiêu chí hoàn thành toàn bộ
+
+-   [ ] Customer thanh toán bằng QR ngay trên GoBookNow.
+-   [ ] Backend xác thực và đối soát giao dịch SePay.
+-   [ ] Duplicate/concurrent webhook không gây double confirmation.
+-   [ ] Expiration và late payment được xử lý đúng.
+-   [ ] Ticket chỉ phát hành sau xác nhận hợp lệ.
+-   [ ] Refund có audit trail và không vượt Payment amount.
+-   [ ] Admin xử lý được unmatched/mismatch/late payment.
+-   [ ] Có reconciliation và quy trình vận hành.
+-   [ ] Hosted Checkout cũ không hỏng trong giai đoạn chuyển tiếp.
+-   [ ] Unit, integration, E2E tests đạt.
+-   [ ] Secrets/logs/permissions/webhook security được kiểm tra.
+-   [ ] Có rollout/rollback plan và đã diễn tập.
+-   [ ] API docs, runbook và README được cập nhật.
+
+**Trạng thái tổng thể:** \[ \] Chưa bắt đầu · \[ \] Đang triển khai · \[
+\] Bị chặn · \[ \] Hoàn thành
+
+**Bước tiếp theo:** Hoàn thành Giai đoạn 0 và chốt D-01 (tài khoản nhận
+tiền) trước khi bắt đầu migration.
+
+## 16. Tiến độ theo module
+
+Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh baseline được ghi trong [báo cáo audit M00](SEPAY_BANK_QR_AUDIT.md).
+
+| Module | Trạng thái | Branch / bằng chứng |
+| --- | --- | --- |
+| M00 Audit repository | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m00-audit`, baseline `4fcd748b3db393b5e233c61b2520457dfffcc81e`. CI Bank QR NOT VERIFIED. |
+| M01 Domain và additive migration | [ ] | Sau cổng M00, gồm kiểm thử nâng cấp với dữ liệu Hosted Checkout cũ. |
+| M02 Backend Bank QR và PaymentAttempt | [ ] | Sau M01 và xác nhận loại tài khoản/QR. |
+| M03 Bank Transaction Webhook | [ ] | Sau M01 và xác nhận auth, ACK và fixture sandbox của cấu hình thực tế. |
+| M04 Matching và confirmation | [ ] | Sau M02/M03, kiểm thử cạnh tranh với hold, expiration và Hosted Checkout. |
+| M05 Frontend QR checkout | [ ] | Sau khi có contract API, trạng thái và khả năng phục hồi attempt. |
+| M06 Refund và Admin | [ ] | Sau M04 và quyết định Refund MVP. |
+| M07 Reconciliation, monitoring và rollout | [ ] | Sau M03/M04, xác minh quyền API giao dịch. |
+| M08 Final verification và bàn giao | [ ] | Sau các module đã tích hợp. |
+
+### Checklist audit M00
+
+- [x] 0.1–0.9 đọc và đối chiếu Git, schema, hold/expiration, Payment/IPN, refund và frontend.
+- [x] 0.10 baseline local với PostgreSQL/Redis riêng. Đạt 480 unit, 110 integration, 290 HTTP E2E, 16 browser journeys và 2 test proxy. Build, lint, typecheck và secret scan đạt. Xem lệnh và lần chạy lại trong báo cáo M00.
+- [x] 0.11 sơ đồ Hosted Checkout và invariant được ghi trong audit.
+- [~] 0.12 quyết định có ảnh hưởng thiết kế đã ghi bên dưới. Cấu hình mã thanh toán, vận hành sandbox và API đối soát cần xác minh trong module liên quan.
+- [ ] Commit, push, PR, CI module rồi CI tích hợp.
+
+### Quyết định và blocker M00
+
+- [x] D-01 người dùng xác nhận một tài khoản GoBookNow cho MVP ngày 2026-11-30. Tài khoản riêng theo Vendor ngoài phạm vi MVP.
+- [x] D-02/D-03 người dùng xác nhận dùng tài khoản chính TPBank và Bank Webhook HMAC-SHA256 trong Test Mode ngày 2026-11-30. Tài liệu SePay xác nhận TPBank hỗ trợ tiền vào tài khoản chính. [Ma trận tài khoản SePay](https://developer.sepay.vn/vi/sepay-webhooks/tai-khoan-ngan-hang)
+- [!] D-04 và vận hành webhook: xác minh prefix/độ dài mã, phạm vi tài khoản, tùy chọn retry non-2xx và ACK bằng sự kiện sandbox ở M02/M03. Contract công bố cho phép thử HTTP 201 với `success:true` và HMAC trên raw body.
+- [x] D-08 người dùng xác nhận hoàn thủ công có audit ngày 2026-11-30. Tách bước duyệt và ghi bằng chứng chuyển tiền. Khoản đến muộn hoặc chưa phân bổ cần đối soát trước khi hoàn và áp giới hạn theo số thực nhận.
+- [!] D-10 cần xác minh quyền API giao dịch v2. ID webhook và ID v2 có định dạng khác, việc đối chiếu dùng dữ kiện ngân hàng khi đủ phân biệt.
+- Branch tích hợp có tên `feat/sepay-bank-qr`. Branch module dùng dạng `feat/sepay-bank-qr-mNN-…` vì giới hạn namespace của Git. M00 bổ sung trigger cho Quality/PostgreSQL integration và ba portal E2E. Visual CI riêng của frontend thất bại ở khởi động Next trên Windows tại baseline và được theo dõi để xác minh phần UI ở M05/M08. [Run visual baseline](https://github.com/SyxThan/GoBookNow/actions/runs/40371612576)
+
+### Nhật ký module
+
+| Ngày | Người cập nhật | Tiến độ |
+| --- | --- | --- |
+| 2026-11-30 | Codex | Đọc tài liệu gốc, tạo worktree riêng, xác minh baseline qua A–E, ghi rủi ro và cổng nghiệp vụ. |
+| 2026-11-30 | Người dùng | Chốt một tài khoản chính TPBank cho GoBookNow, HMAC-SHA256 trong Test Mode và Refund thủ công có audit. |
