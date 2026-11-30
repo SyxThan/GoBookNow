@@ -7,6 +7,7 @@ import { RefundService } from '../src/refunds/refund.service.js';
 import { TicketService } from '../src/tickets/ticket.service.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -163,6 +164,7 @@ describe('SePay strict payment matching (e2e)', () => {
     id: `attempt-${suffix}`,
     paymentId: `payment-${suffix}`,
     provider: PaymentProvider.SEPAY,
+    method: PaymentAttemptMethod.HOSTED_CHECKOUT,
     status: PaymentAttemptStatus.PENDING,
     amount: 250_000n,
     currency: 'VND',
@@ -226,12 +228,21 @@ describe('SePay strict payment matching (e2e)', () => {
     }),
     paymentAttempt: {
       findUnique: vi.fn(
-        ({ where }: { where: { id?: string; merchantReference?: string } }) => {
+        ({
+          where,
+        }: {
+          where: {
+            id?: string;
+            merchantReference?: string;
+            method?: PaymentAttemptMethod;
+          };
+        }) => {
           const found = attempts().find(
             (attempt) =>
-              (where.id !== undefined && attempt.id === where.id) ||
-              (where.merchantReference !== undefined &&
-                attempt.merchantReference === where.merchantReference),
+              (where.method === undefined || attempt.method === where.method) &&
+              ((where.id !== undefined && attempt.id === where.id) ||
+                (where.merchantReference !== undefined &&
+                  attempt.merchantReference === where.merchantReference)),
           );
           if (found) currentAttempt = found;
           return Promise.resolve(found ?? null);
@@ -420,7 +431,10 @@ describe('SePay strict payment matching (e2e)', () => {
     expect(transaction.paymentAttempt.updateMany).toHaveBeenCalledOnce();
     expect(transaction.paymentAttempt.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ id: 'attempt-a' }),
+        where: expect.objectContaining({
+          id: 'attempt-a',
+          method: PaymentAttemptMethod.HOSTED_CHECKOUT,
+        }),
       }),
     );
     expect(transaction.payment.updateMany).toHaveBeenCalledWith(

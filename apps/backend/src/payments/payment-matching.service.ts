@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentStatus,
   Prisma,
@@ -83,7 +84,10 @@ export class PaymentMatchingService {
     client: PaymentMatchingClient = this.prisma,
   ): Promise<PaymentMatchResult> {
     const attempt = await client.paymentAttempt.findUnique({
-      where: { merchantReference: input.merchantReference },
+      where: {
+        merchantReference: input.merchantReference,
+        method: PaymentAttemptMethod.HOSTED_CHECKOUT,
+      },
       select: paymentMatchAttemptSelect,
     });
 

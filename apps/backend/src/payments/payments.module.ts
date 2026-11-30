@@ -10,6 +10,7 @@ import { SepayIpnAuthGuard } from './sepay-ipn-auth.guard.js';
 import { SepayIpnController } from './sepay-ipn.controller.js';
 import { SepayIpnService } from './sepay-ipn.service.js';
 import { PAYMENT_CHECKOUT_PROVIDER } from './providers/payment-checkout-provider.js';
+import { SepayBankQrProvider } from './providers/sepay/sepay-bank-qr.provider.js';
 import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.js';
 
 @Module({
@@ -21,6 +22,7 @@ import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.j
     PaymentSettlementService,
     SepayIpnAuthGuard,
     SepayIpnService,
+    SepayBankQrProvider,
     SepayPaymentProvider,
     {
       provide: PAYMENT_CHECKOUT_PROVIDER,

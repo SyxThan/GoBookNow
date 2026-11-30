@@ -2,12 +2,15 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
@@ -15,6 +18,7 @@ import {
   ApiOkResponse,
   ApiNotFoundResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -27,6 +31,7 @@ import type { CurrentUser } from '../auth/types/jwt-payload.type.js';
 import { SWAGGER_ACCESS_TOKEN_SECURITY } from '../swagger.js';
 import { CreateSepayPaymentDto } from './dto/create-sepay-payment.dto.js';
 import { PaymentResultResponseDto } from './dto/payment-result-response.dto.js';
+import { SepayBankQrResponseDto } from './dto/sepay-bank-qr-response.dto.js';
 import { SepayPaymentResponseDto } from './dto/sepay-payment-response.dto.js';
 import { PaymentsService } from './payments.service.js';
 
@@ -62,6 +67,50 @@ export class PaymentsController {
     @Body() dto: CreateSepayPaymentDto,
   ): Promise<SepayPaymentResponseDto> {
     return this.payments.initiateSepay(user.id, dto.bookingId);
+  }
+
+  @Post('sepay/bank-qr')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({ summary: 'Start or resume Bank QR checkout' })
+  @ApiCreatedResponse({ type: SepayBankQrResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid checkout request.' })
+  @ApiUnauthorizedResponse({ description: 'Bearer access token is missing.' })
+  @ApiForbiddenResponse({
+    description: 'Booking belongs to another customer or role is not CUSTOMER.',
+  })
+  @ApiNotFoundResponse({ description: 'Booking was not found.' })
+  @ApiConflictResponse({
+    description:
+      'Booking is not payable, Bank QR is disabled, or Hosted Checkout is active.',
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Bank QR account configuration is unavailable.',
+  })
+  initiateBankQr(
+    @CurrentUserDecorator() user: CurrentUser,
+    @Body() dto: CreateSepayPaymentDto,
+  ): Promise<SepayBankQrResponseDto> {
+    return this.payments.initiateBankQr(user.id, dto.bookingId);
+  }
+
+  @Get('sepay/bank-qr')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({ summary: 'Read an existing Bank QR checkout' })
+  @ApiOkResponse({ type: SepayBankQrResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid Booking ID.' })
+  @ApiUnauthorizedResponse({ description: 'Bearer access token is missing.' })
+  @ApiForbiddenResponse({
+    description: 'Booking belongs to another customer or role is not CUSTOMER.',
+  })
+  @ApiNotFoundResponse({
+    description: 'Booking or active Bank QR attempt was not found.',
+  })
+  @ApiConflictResponse({ description: 'The checkout is no longer payable.' })
+  getBankQr(
+    @CurrentUserDecorator() user: CurrentUser,
+    @Query() dto: CreateSepayPaymentDto,
+  ): Promise<SepayBankQrResponseDto> {
+    return this.payments.getBankQr(user.id, dto.bookingId);
   }
 
   @Get(':paymentId')

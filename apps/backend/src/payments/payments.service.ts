@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -17,12 +18,17 @@ import {
   ReservationStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma/prisma.service.js';
+import type { SepayBankQrResponseDto } from './dto/sepay-bank-qr-response.dto.js';
 import type { SepayPaymentResponseDto } from './dto/sepay-payment-response.dto.js';
 import type { PaymentResultResponseDto } from './dto/payment-result-response.dto.js';
 import {
   PAYMENT_CHECKOUT_PROVIDER,
   type PaymentCheckoutProvider,
 } from './providers/payment-checkout-provider.js';
+import {
+  SEPAY_BANK_QR_BANK_CODE,
+  SepayBankQrProvider,
+} from './providers/sepay/sepay-bank-qr.provider.js';
 
 const CREATION_RETRY_LIMIT = 5;
 
@@ -52,8 +58,25 @@ const payableBookingSelect = {
   },
 } as const satisfies Prisma.BookingSelect;
 
+const checkoutAttemptSelect = {
+  id: true,
+  provider: true,
+  method: true,
+  status: true,
+  amount: true,
+  currency: true,
+  merchantReference: true,
+  expiresAt: true,
+  bankCode: true,
+  bankAccountNumber: true,
+  bankAccountName: true,
+} as const satisfies Prisma.PaymentAttemptSelect;
+
 type PayableBooking = Prisma.BookingGetPayload<{
   select: typeof payableBookingSelect;
+}>;
+type CheckoutAttempt = Prisma.PaymentAttemptGetPayload<{
+  select: typeof checkoutAttemptSelect;
 }>;
 
 type PaymentTransactionClient = Pick<
@@ -63,15 +86,9 @@ type PaymentTransactionClient = Pick<
 
 type InitiationContext = Readonly<{
   paymentId: string;
-  attemptId: string;
-  provider: PaymentProvider;
-  status: PaymentAttemptStatus;
-  amount: bigint;
-  currency: string;
-  merchantReference: string;
-  expiresAt: Date;
+  attempt: CheckoutAttempt & { expiresAt: Date };
   bookingCode: string;
-  customerId: string;
+  now: Date;
 }>;
 
 @Injectable()
@@ -80,42 +97,107 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     @Inject(PAYMENT_CHECKOUT_PROVIDER)
     private readonly checkoutProvider: PaymentCheckoutProvider,
+    private readonly bankQr: SepayBankQrProvider,
   ) {}
 
   async initiateSepay(
     customerId: string,
     bookingId: string,
   ): Promise<SepayPaymentResponseDto> {
-    const context = await this.createOrReuseAttempt(customerId, bookingId);
+    const { paymentId, attempt, bookingCode } = await this.createOrReuseAttempt(
+      customerId,
+      bookingId,
+      PaymentAttemptMethod.HOSTED_CHECKOUT,
+    );
+    bindContext({ bookingId, paymentId });
+    logger.emit('info', 'payment.initiated', {
+      bookingId,
+      paymentId,
+      amount: attempt.amount,
+      currency: attempt.currency,
+    });
+    const checkout = await this.checkoutProvider.createCheckout({
+      paymentId,
+      merchantReference: attempt.merchantReference,
+      amount: attempt.amount,
+      currency: attempt.currency,
+      description: `GoBook payment ${bookingCode}`,
+      customerId,
+    });
+
+    return {
+      paymentId,
+      attemptId: attempt.id,
+      provider: attempt.provider,
+      status: attempt.status,
+      amount: attempt.amount.toString(),
+      currency: attempt.currency,
+      merchantReference: attempt.merchantReference,
+      paymentUrl: checkout.paymentUrl,
+      method: checkout.method,
+      formFields: checkout.formFields,
+      expiresAt: attempt.expiresAt.toISOString(),
+    };
+  }
+
+  async initiateBankQr(
+    customerId: string,
+    bookingId: string,
+  ): Promise<SepayBankQrResponseDto> {
+    const context = await this.createOrReuseAttempt(
+      customerId,
+      bookingId,
+      PaymentAttemptMethod.BANK_QR,
+    );
+    const response = this.bankQrResponse(context);
     bindContext({ bookingId, paymentId: context.paymentId });
     logger.emit('info', 'payment.initiated', {
       bookingId,
       paymentId: context.paymentId,
-      amount: context.amount,
-      currency: context.currency,
+      attemptId: context.attempt.id,
+      method: PaymentAttemptMethod.BANK_QR,
     });
-    const checkout = await this.checkoutProvider.createCheckout({
-      paymentId: context.paymentId,
-      merchantReference: context.merchantReference,
-      amount: context.amount,
-      currency: context.currency,
-      description: `GoBook payment ${context.bookingCode}`,
-      customerId: context.customerId,
-    });
+    return response;
+  }
 
-    return {
-      paymentId: context.paymentId,
-      attemptId: context.attemptId,
-      provider: context.provider,
-      status: context.status,
-      amount: context.amount.toString(),
-      currency: context.currency,
-      merchantReference: context.merchantReference,
-      paymentUrl: checkout.paymentUrl,
-      method: checkout.method,
-      formFields: checkout.formFields,
-      expiresAt: context.expiresAt.toISOString(),
-    };
+  async getBankQr(
+    customerId: string,
+    bookingId: string,
+  ): Promise<SepayBankQrResponseDto> {
+    const response = await this.prisma.$transaction(async (transaction) => {
+      const { booking, now } = await this.lockOwnedBooking(
+        transaction,
+        customerId,
+        bookingId,
+      );
+      const { payment } = booking;
+      const attempt =
+        payment &&
+        (await this.findActiveAttempt(
+          transaction,
+          payment.id,
+          now,
+          PaymentAttemptMethod.BANK_QR,
+        ));
+      if (!payment || !attempt) {
+        throw new NotFoundException({
+          code: 'BANK_QR_ATTEMPT_NOT_FOUND',
+          message: 'No active Bank QR attempt was found.',
+        });
+      }
+
+      const expiresAt = this.assertPayableBooking(
+        booking,
+        now,
+        PaymentAttemptMethod.BANK_QR,
+      );
+      this.assertPayablePayment(payment, booking);
+      return this.bankQrResponse(
+        this.checkoutContext(booking, payment, attempt, expiresAt, now),
+      );
+    });
+    bindContext({ bookingId, paymentId: response.paymentId });
+    return response;
   }
 
   async getPaymentResult(
@@ -162,6 +244,7 @@ export class PaymentsService {
   private async createOrReuseAttempt(
     customerId: string,
     bookingId: string,
+    method: PaymentAttemptMethod,
   ): Promise<InitiationContext> {
     for (let retry = 0; retry < CREATION_RETRY_LIMIT; retry += 1) {
       try {
@@ -170,6 +253,7 @@ export class PaymentsService {
             transaction,
             customerId,
             bookingId,
+            method,
           ),
         );
       } catch (error: unknown) {
@@ -187,7 +271,93 @@ export class PaymentsService {
     transaction: PaymentTransactionClient,
     customerId: string,
     bookingId: string,
+    method: PaymentAttemptMethod,
   ): Promise<InitiationContext> {
+    const { booking, now } = await this.lockOwnedBooking(
+      transaction,
+      customerId,
+      bookingId,
+    );
+    const expiresAt = this.assertPayableBooking(booking, now, method);
+
+    if (booking.payment) {
+      this.assertPayablePayment(booking.payment, booking);
+      const existingAttempt = await this.findActiveAttempt(
+        transaction,
+        booking.payment.id,
+        now,
+      );
+      if (existingAttempt) {
+        if (existingAttempt.method !== method) {
+          throw new ConflictException({
+            code:
+              method === PaymentAttemptMethod.BANK_QR
+                ? 'HOSTED_CHECKOUT_ACTIVE'
+                : 'BANK_QR_ACTIVE',
+            message: 'Another checkout method is already active.',
+          });
+        }
+        return this.checkoutContext(
+          booking,
+          booking.payment,
+          existingAttempt,
+          expiresAt,
+          now,
+        );
+      }
+    }
+
+    const bankQrEnabled = this.bankQr.isEnabled();
+    if (method === PaymentAttemptMethod.BANK_QR && !bankQrEnabled) {
+      throw new ConflictException({
+        code: 'BANK_QR_DISABLED',
+        message: 'New Bank QR attempts are disabled.',
+      });
+    }
+    if (method === PaymentAttemptMethod.HOSTED_CHECKOUT && bankQrEnabled) {
+      throw new ConflictException({
+        code: 'BANK_QR_REQUIRED',
+        message: 'Use Bank QR to start a new payment attempt.',
+      });
+    }
+
+    const bankSnapshot =
+      method === PaymentAttemptMethod.BANK_QR
+        ? this.bankQr.getAccountSnapshot()
+        : undefined;
+    const payment =
+      booking.payment ??
+      (await transaction.payment.create({
+        data: {
+          bookingId: booking.id,
+          status: PaymentStatus.PENDING,
+          amount: booking.totalAmount,
+          currency: booking.currency,
+        },
+        select: payableBookingSelect.payment.select,
+      }));
+    const attempt = await transaction.paymentAttempt.create({
+      data: {
+        paymentId: payment.id,
+        provider: PaymentProvider.SEPAY,
+        method,
+        status: PaymentAttemptStatus.PENDING,
+        amount: payment.amount,
+        currency: payment.currency,
+        merchantReference: this.generateMerchantReference(method),
+        expiresAt,
+        ...bankSnapshot,
+      },
+      select: checkoutAttemptSelect,
+    });
+    return this.checkoutContext(booking, payment, attempt, expiresAt, now);
+  }
+
+  private async lockOwnedBooking(
+    transaction: PaymentTransactionClient,
+    customerId: string,
+    bookingId: string,
+  ): Promise<{ booking: PayableBooking; now: Date }> {
     const locked = await transaction.$queryRaw<LockedBookingRow[]>(Prisma.sql`
       SELECT "id"
       FROM "bookings"
@@ -205,72 +375,38 @@ export class PaymentsService {
     if (booking.customerId !== customerId) {
       throw new ForbiddenException('Booking belongs to another customer');
     }
+    return { booking, now };
+  }
 
-    const bookingExpiresAt = this.assertPayableBooking(booking, now);
-
-    const payment =
-      booking.payment ??
-      (await transaction.payment.create({
-        data: {
-          bookingId: booking.id,
-          status: PaymentStatus.PENDING,
-          amount: booking.totalAmount,
-          currency: booking.currency,
-        },
-        select: {
-          id: true,
-          status: true,
-          amount: true,
-          currency: true,
-        },
-      }));
-
-    this.assertPayablePayment(payment, booking);
-
-    const existingAttempt = await transaction.paymentAttempt.findFirst({
+  private findActiveAttempt(
+    transaction: PaymentTransactionClient,
+    paymentId: string,
+    now: Date,
+    method?: PaymentAttemptMethod,
+  ) {
+    return transaction.paymentAttempt.findFirst({
       where: {
-        paymentId: payment.id,
+        paymentId,
         provider: PaymentProvider.SEPAY,
+        ...(method && { method }),
         status: PaymentAttemptStatus.PENDING,
         expiresAt: { gt: now },
       },
-      select: {
-        id: true,
-        provider: true,
-        status: true,
-        amount: true,
-        currency: true,
-        merchantReference: true,
-        expiresAt: true,
-      },
+      select: checkoutAttemptSelect,
       orderBy: { createdAt: 'desc' },
     });
-    const attempt =
-      existingAttempt ??
-      (await transaction.paymentAttempt.create({
-        data: {
-          paymentId: payment.id,
-          provider: PaymentProvider.SEPAY,
-          status: PaymentAttemptStatus.PENDING,
-          amount: payment.amount,
-          currency: payment.currency,
-          merchantReference: this.generateMerchantReference(),
-          expiresAt: bookingExpiresAt,
-        },
-        select: {
-          id: true,
-          provider: true,
-          status: true,
-          amount: true,
-          currency: true,
-          merchantReference: true,
-          expiresAt: true,
-        },
-      }));
+  }
 
+  private checkoutContext(
+    booking: PayableBooking,
+    payment: NonNullable<PayableBooking['payment']>,
+    attempt: CheckoutAttempt,
+    expiresAt: Date,
+    now: Date,
+  ): InitiationContext {
     if (
       !attempt.expiresAt ||
-      attempt.expiresAt > bookingExpiresAt ||
+      attempt.expiresAt > expiresAt ||
       attempt.amount !== payment.amount ||
       attempt.currency !== payment.currency
     ) {
@@ -282,19 +418,57 @@ export class PaymentsService {
 
     return {
       paymentId: payment.id,
-      attemptId: attempt.id,
-      provider: attempt.provider,
-      status: attempt.status,
-      amount: attempt.amount,
-      currency: attempt.currency,
-      merchantReference: attempt.merchantReference,
-      expiresAt: attempt.expiresAt,
+      attempt: { ...attempt, expiresAt: attempt.expiresAt },
       bookingCode: booking.bookingCode,
-      customerId: booking.customerId,
+      now,
     };
   }
 
-  private assertPayableBooking(booking: PayableBooking, now: Date): Date {
+  private bankQrResponse({
+    paymentId,
+    attempt,
+    now,
+  }: InitiationContext): SepayBankQrResponseDto {
+    const { bankCode, bankAccountNumber, bankAccountName, merchantReference } =
+      attempt;
+    if (
+      bankCode !== SEPAY_BANK_QR_BANK_CODE ||
+      !bankAccountNumber ||
+      !bankAccountName
+    ) {
+      throw new ConflictException({
+        code: 'PAYMENT_ATTEMPT_NOT_PAYABLE',
+        message: 'Payment attempt snapshot is not payable.',
+      });
+    }
+
+    return {
+      paymentId,
+      attemptId: attempt.id,
+      method: PaymentAttemptMethod.BANK_QR,
+      amount: attempt.amount.toString(),
+      currency: 'VND',
+      bankAccount: {
+        bankCode,
+        accountNumber: bankAccountNumber,
+        accountName: bankAccountName,
+      },
+      transferContent: merchantReference,
+      qrUrl: this.bankQr.createQrUrl(
+        bankAccountNumber,
+        attempt.amount,
+        merchantReference,
+      ),
+      expiresAt: attempt.expiresAt.toISOString(),
+      serverTime: now.toISOString(),
+    };
+  }
+
+  private assertPayableBooking(
+    booking: PayableBooking,
+    now: Date,
+    method: PaymentAttemptMethod,
+  ): Date {
     if (booking.status !== BookingStatus.PENDING_PAYMENT) {
       throw new ConflictException({
         code: 'BOOKING_NOT_PAYABLE',
@@ -325,22 +499,33 @@ export class PaymentsService {
         message: 'SePay initiation supports VND bookings only.',
       });
     }
-    if (
-      booking.items.length === 0 ||
-      booking.items.some(
-        ({ reservation }) =>
-          !reservation ||
-          reservation.status !== ReservationStatus.HELD ||
-          !reservation.expiresAt ||
-          reservation.expiresAt <= now,
-      )
-    ) {
+    if (booking.items.length === 0) {
       throw new ConflictException({
         code: 'BOOKING_HOLD_NOT_PAYABLE',
         message: 'Booking reservation hold is no longer payable.',
       });
     }
-    return booking.expiresAt;
+
+    let holdExpiresAt = booking.expiresAt;
+    for (const { reservation } of booking.items) {
+      if (
+        !reservation ||
+        reservation.status !== ReservationStatus.HELD ||
+        !reservation.expiresAt ||
+        reservation.expiresAt <= now
+      ) {
+        throw new ConflictException({
+          code: 'BOOKING_HOLD_NOT_PAYABLE',
+          message: 'Booking reservation hold is no longer payable.',
+        });
+      }
+      if (reservation.expiresAt < holdExpiresAt) {
+        holdExpiresAt = reservation.expiresAt;
+      }
+    }
+    return method === PaymentAttemptMethod.BANK_QR
+      ? holdExpiresAt
+      : booking.expiresAt;
   }
 
   private assertPayablePayment(
@@ -374,14 +559,16 @@ export class PaymentsService {
     transaction: Pick<Prisma.TransactionClient, '$queryRaw'>,
   ): Promise<Date> {
     const [row] = await transaction.$queryRaw<DbNowRow[]>`
-      SELECT NOW() AS "now"
+      SELECT clock_timestamp() AS "now"
     `;
     if (!row) throw new Error('Failed to read database time');
     return row.now;
   }
 
-  private generateMerchantReference(): string {
-    return `GBK${randomBytes(8).toString('hex').toUpperCase()}`;
+  private generateMerchantReference(method: PaymentAttemptMethod): string {
+    return method === PaymentAttemptMethod.BANK_QR
+      ? `GBQ${randomBytes(10).toString('hex').toUpperCase()}`
+      : `GBK${randomBytes(8).toString('hex').toUpperCase()}`;
   }
 
   private isUniqueConstraintError(

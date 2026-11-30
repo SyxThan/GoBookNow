@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { PrismaModule } from '../src/database/prisma/prisma.module.js';
 import { PrismaService } from '../src/database/prisma/prisma.service.js';
@@ -19,6 +19,7 @@ import {
 } from '../src/generated/prisma/client.js';
 import { PaymentsService } from '../src/payments/payments.service.js';
 import type { PaymentCheckoutProvider } from '../src/payments/providers/payment-checkout-provider.js';
+import { SepayBankQrProvider } from '../src/payments/providers/sepay/sepay-bank-qr.provider.js';
 import { assertIsolatedPaymentTestDatabase } from './payment-test-database.js';
 
 describe('Payment schema foundation (e2e, PostgreSQL)', () => {
@@ -59,7 +60,13 @@ describe('Payment schema foundation (e2e, PostgreSQL)', () => {
         },
       }),
     };
-    payments = new PaymentsService(prisma, checkoutProvider);
+    payments = new PaymentsService(
+      prisma,
+      checkoutProvider,
+      new SepayBankQrProvider(
+        new ConfigService({ SEPAY_BANK_QR_ENABLED: 'false' }),
+      ),
+    );
 
     customerId = await createUser('customer');
     const ownerUserId = await createUser('vendor-owner');

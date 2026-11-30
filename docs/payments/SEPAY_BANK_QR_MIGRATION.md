@@ -806,7 +806,7 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | --- | --- | --- |
 | M00 Audit repository | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m00-audit`, commit `9f36ee908038cb1083e89283bc2fe8500666e058`. [PR #50](https://github.com/SyxThan/GoBookNow/pull/50) đã merge vào `feat/sepay-bank-qr` tại `b3e50b20789351bff3da15a11434cd038849d705`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353303714), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353303759)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46353783394), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46353783410)). |
 | M01 Domain và additive migration | [x] | Bắt đầu và hoàn thành 2026-11-30, `feat/sepay-bank-qr-m01-domain-migration`, commit `5c4294d34b819399745827a2c35d0bdddec729bb`. [PR #51](https://github.com/SyxThan/GoBookNow/pull/51) đã merge vào `feat/sepay-bank-qr` tại `efda0a1dba60d8980c89cadb3a96280c44e84568`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46355821402), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46355821308)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46356271634), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46356271612)). |
-| M02 Backend Bank QR và PaymentAttempt | [ ] | Sau M01 và xác nhận loại tài khoản/QR. |
+| M02 Backend Bank QR và PaymentAttempt | [~] | Bắt đầu 2026-11-30, `feat/sepay-bank-qr-m02-bank-qr-backend`, từ `47fdd59dfed949e589fbf1fa96e174f40fb19e40`. Commit và PR chờ kiểm thử. |
 | M03 Bank Transaction Webhook | [ ] | Sau M01 và xác nhận auth, ACK và fixture sandbox của cấu hình thực tế. |
 | M04 Matching và confirmation | [ ] | Sau M02/M03, kiểm thử cạnh tranh với hold, expiration và Hosted Checkout. |
 | M05 Frontend QR checkout | [ ] | Sau khi có contract API, trạng thái và khả năng phục hồi attempt. |
@@ -826,7 +826,8 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 
 - [x] D-01 người dùng xác nhận một tài khoản GoBookNow cho MVP ngày 2026-11-30. Tài khoản riêng theo Vendor ngoài phạm vi MVP.
 - [x] D-02/D-03 người dùng xác nhận dùng tài khoản chính TPBank và Bank Webhook HMAC-SHA256 trong Test Mode ngày 2026-11-30. Tài liệu SePay xác nhận TPBank hỗ trợ tiền vào tài khoản chính. [Ma trận tài khoản SePay](https://developer.sepay.vn/vi/sepay-webhooks/tai-khoan-ngan-hang)
-- [!] D-04 và vận hành webhook: xác minh prefix/độ dài mã, phạm vi tài khoản, tùy chọn retry non-2xx và ACK bằng sự kiện sandbox ở M02/M03. Contract công bố cho phép thử HTTP 201 với `success:true` và HMAC trên raw body.
+- [x] D-04 người dùng chọn prefix `GBQ`, hậu tố 20 ký tự chữ/số và nhận cả giao dịch thiếu mã để đối soát. Backend tạo 20 ký tự hex viết hoa. Xác minh cấu hình và sự kiện Test Mode trong M03/M08.
+- [!] Vận hành webhook: xác minh phạm vi tài khoản, retry non-2xx và ACK bằng sự kiện Test Mode. Contract công bố cho phép thử HTTP 201 với `success:true` và HMAC trên raw body.
 - [x] D-08 người dùng xác nhận hoàn thủ công có audit ngày 2026-11-30. Tách bước duyệt và ghi bằng chứng chuyển tiền. Khoản đến muộn hoặc chưa phân bổ cần đối soát trước khi hoàn và áp giới hạn theo số thực nhận.
 - [!] D-10 cần xác minh quyền API giao dịch v2. ID webhook và ID v2 có định dạng khác, việc đối chiếu dùng dữ kiện ngân hàng khi đủ phân biệt.
 - Branch tích hợp có tên `feat/sepay-bank-qr`. Branch module dùng dạng `feat/sepay-bank-qr-mNN-…` vì giới hạn namespace của Git. M00 bổ sung trigger cho Quality/PostgreSQL integration và ba portal E2E. Visual CI riêng của frontend thất bại ở khởi động Next trên Windows tại baseline và được theo dõi để xác minh phần UI ở M05/M08. [Run visual baseline](https://github.com/SyxThan/GoBookNow/actions/runs/40371612576)
@@ -840,6 +841,8 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | 2026-11-30 | Codex | Đóng M00 sau PR #50 và CI tích hợp. Ghi các yêu cầu từ Architecture/Security/QA review trong audit. |
 | 2026-11-30 | Codex | Bắt đầu M01 với migration additive và test upgrade trên attempt Hosted Checkout đã tồn tại. |
 | 2026-11-30 | Codex | Đóng M01 sau khi PR #51 và CI tích hợp đạt. Contract API đã được thêm, runtime thuộc M02/M03. |
+| 2026-11-30 | Codex | Bắt đầu M02. Adapter tài khoản chính TPBank và các test dùng fixture. Feature flag tạo QR mặc định tắt. |
+| 2026-11-30 | Người dùng | Chốt quy tắc mã thanh toán GBQ và tiếp nhận giao dịch cả khi thiếu mã. |
 
 ### Kế hoạch kỹ thuật M01
 
@@ -855,3 +858,17 @@ Cập nhật 2026-11-30 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 - `pnpm --filter backend test:integration sepay-bank-qr-migration.int-spec.ts` đạt. Test dùng SQL migration lịch sử trên DB scratch, tạo dữ liệu trước khi nâng cấp, kiểm tra writer cũ và xác nhận không còn DB scratch sau khi kết thúc. Giao dịch tiền ra và liên kết Attempt–Payment khác nhau bị từ chối. Gateway và Bank có thể có cùng chuỗi ID, Bank ID vẫn unique trong ledger.
 - Node 22 local: `pnpm test` 480/480, `pnpm --filter backend test:integration` 111/111, `pnpm --filter backend test:e2e` 290/290 và `pnpm test:e2e` 16/16. `pnpm lint`, backend `typecheck` và `build`, build ba portal qua `pnpm test:e2e:prepare`, Prettier trên test mới và kiểm tra secret đều đạt.
 - Architecture review nêu hai ràng buộc trên, đã bổ sung CHECK và khóa ngoại ghép. Security review không có phát hiện Critical, High hoặc Medium cho M01. M02/M03/M06 cần tiếp tục kiểm soát quyền truy cập snapshot và lưu/log có lọc. M04 kiểm tra đúng method và chọn đúng giao dịch thắng dưới khóa chung.
+
+### Kế hoạch kỹ thuật M02
+
+- Thêm adapter QR và response DTO, nối `PaymentsService`, `PaymentsController` và `PaymentsModule`. POST và GET Bank QR dùng Booking UUID, quyền CUSTOMER và owner, response `private, no-store`. Tiếp tục dùng cùng Booking lock và một Payment hiện hữu, đồng hồ DB lấy sau khóa. GET chỉ đọc, POST dùng lại attempt hợp lệ, hết hạn theo sớm nhất giữa Booking và Reservation.
+- Cấu hình `SEPAY_BANK_QR_ENABLED` tắt mặc định, account number/name từ env; dùng URL VietQR tài khoản chính TPBank với amount và reference trong snapshot. `GBQ` + 20 ký tự hex viết hoa tách reference Gateway. Xác minh cấu hình mã, retry và event Test Mode trước cutover.
+- Tách method trong khởi tạo và xử lý Gateway. Từ chối tạo attempt song song khi method kia còn hiệu lực. Khi bật Bank QR, Hosted chỉ tiếp tục attempt cũ. Khi tắt Bank QR, GET vẫn khôi phục attempt đã tồn tại và Hosted không lấy nhầm attempt Bank. Gateway match và settlement kiểm tra lại `HOSTED_CHECKOUT` sau khóa.
+- Kiểm thử owner/auth, DTO đầu vào, thời gian DB, amount/URL, cùng reference trên retry, snapshot sau đổi config, expiry, toggle và Gateway IPN cũ. Không có thay đổi schema trong M02. Giữ flag tắt khi receiver/matching chưa tích hợp và chưa diễn tập Bank Test Mode.
+
+### Kiểm thử và review M02
+
+- `pnpm --filter backend test:integration sepay-bank-qr.int-spec.ts` đạt 8/8 và full integration đạt 119/119. Các test dùng PostgreSQL/Redis cô lập và fixture synthetic. Test khóa Booking chờ qua expiry, hai method, tài khoản đổi sau khi tạo, attempt hết hạn giữ lịch sử và Gateway IPN đi sai phương thức.
+- Lần thử integration trên DB local của M01 dừng an toàn trước khi test vì checksum byte LF/CRLF của worktree Windows. Áp cùng 24 migration trên DB test mới, giữ nguyên các migration đã commit.
+- `pnpm --filter backend test` đạt 371/371. `pnpm --filter backend test:e2e` đạt 290/290 sau cập nhật fixture IPN cũ để thể hiện `HOSTED_CHECKOUT`. Lần đầu 5 case dùng fixture thiếu method không đi qua settlement. Backend lint, typecheck, build, Prettier và secret scan đạt.
+- Review kiến trúc và bảo mật xác nhận quyền CUSTOMER/owner, `private, no-store`, thời gian sau khóa, snapshot và method isolation. Kiểm thử SePay Test Mode và vận hành nhận giao dịch thiếu mã vẫn thuộc M03/M08. Không bật feature flag trên môi trường khách hàng.

@@ -2,6 +2,7 @@ import type { PrismaService } from '../database/prisma/prisma.service.js';
 import type { TicketService } from '../tickets/ticket.service.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -57,6 +58,7 @@ function setup(
   overrides: Partial<{
     unknownReference: boolean;
     provider: PaymentProvider;
+    attemptMethod: PaymentAttemptMethod;
     attemptStatus: PaymentAttemptStatus;
     paymentStatus: PaymentStatus;
     bookingStatus: BookingStatus;
@@ -69,6 +71,7 @@ function setup(
     id: '11111111-1111-4111-8111-111111111111',
     paymentId: '22222222-2222-4222-8222-222222222222',
     provider: overrides.provider ?? PaymentProvider.SEPAY,
+    method: overrides.attemptMethod ?? PaymentAttemptMethod.HOSTED_CHECKOUT,
     status: overrides.attemptStatus ?? PaymentAttemptStatus.PENDING,
     amount: 250_000n,
     currency: 'VND',
@@ -92,11 +95,14 @@ function setup(
   };
   const transaction = {
     paymentAttempt: {
-      findUnique: vi
-        .fn()
-        .mockImplementation(() =>
-          Promise.resolve(overrides.unknownReference ? null : attempt),
-        ),
+      findUnique: vi.fn(
+        ({ where }: { where: { method: PaymentAttemptMethod } }) =>
+          Promise.resolve(
+            overrides.unknownReference || where.method !== attempt.method
+              ? null
+              : attempt,
+          ),
+      ),
       findFirst: vi.fn().mockResolvedValue(
         overrides.collision
           ? {
@@ -134,20 +140,20 @@ function setup(
     confirmedAt: NOW,
   });
   const settlement = { settle } as unknown as PaymentSettlementService;
+  const issueTicketsForBooking = vi.fn().mockResolvedValue([]);
 
   return {
     service: new SepayIpnService(
       new PaymentMatchingService(prisma),
       settlement,
       prisma,
-      {
-        issueTicketsForBooking: vi.fn().mockResolvedValue([]),
-      } as unknown as TicketService,
+      { issueTicketsForBooking } as unknown as TicketService,
     ),
     transaction,
     attempt,
     settle,
     reconciliationCreate,
+    issueTicketsForBooking,
   };
 }
 
@@ -181,6 +187,51 @@ describe('SepayIpnService', () => {
       amount: 250_000n,
       currency: 'VND',
     });
+  });
+
+  it.each([
+    ['250000', 'UNKNOWN_REFERENCE'],
+    ['200000', 'PROVIDER_AMOUNT_MISMATCH'],
+  ])(
+    'keeps Gateway reconciliation unlinked for a Bank QR reference and amount %s',
+    async (transactionAmount, reason) => {
+      const { service, reconciliationCreate, settle, issueTicketsForBooking } =
+        setup({ attemptMethod: PaymentAttemptMethod.BANK_QR });
+
+      await expect(
+        service.process(payload({ transactionAmount })),
+      ).resolves.toEqual({
+        success: true,
+      });
+
+      expect(settle).not.toHaveBeenCalled();
+      expect(issueTicketsForBooking).not.toHaveBeenCalled();
+      expect(reconciliationCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ reason, paymentId: undefined }),
+        }),
+      );
+    },
+  );
+
+  it('keeps Gateway reconciliation unlinked when the locked attempt is no longer Hosted Checkout', async () => {
+    const { service, reconciliationCreate, settle, issueTicketsForBooking } =
+      setup();
+    settle.mockResolvedValueOnce({ outcome: 'ATTEMPT_METHOD_MISMATCH' });
+
+    await expect(service.process(payload())).resolves.toEqual({
+      success: true,
+    });
+
+    expect(issueTicketsForBooking).not.toHaveBeenCalled();
+    expect(reconciliationCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          reason: 'UNKNOWN_REFERENCE',
+          paymentId: undefined,
+        }),
+      }),
+    );
   });
 
   it('delegates duplicate delivery to the idempotent settlement service', async () => {

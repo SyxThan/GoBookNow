@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { bindContext } from '../observability/context.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -62,6 +63,7 @@ type SettlementResultBase = Readonly<{
 }>;
 
 export type PaymentSettlementResult =
+  | Readonly<{ outcome: 'ATTEMPT_METHOD_MISMATCH' }>
   | (SettlementResultBase &
       Readonly<{
         outcome: 'CONFIRMED';
@@ -82,6 +84,7 @@ const attemptSelect = {
   id: true,
   paymentId: true,
   provider: true,
+  method: true,
   status: true,
   amount: true,
   currency: true,
@@ -155,7 +158,10 @@ export class PaymentSettlementService {
       const settled = await this.settleInTransaction(transaction, input);
       if (settled.outcome === 'RECONCILIATION_REQUIRED') {
         const attempt = await transaction.paymentAttempt.findUnique({
-          where: { id: input.attemptId },
+          where: {
+            id: input.attemptId,
+            method: PaymentAttemptMethod.HOSTED_CHECKOUT,
+          },
           select: { merchantReference: true },
         });
         if (!attempt) throw new Error('Locked payment attempt disappeared');
@@ -181,6 +187,8 @@ export class PaymentSettlementService {
       }
       return settled;
     });
+
+    if (result.outcome === 'ATTEMPT_METHOD_MISMATCH') return result;
 
     bindContext({ bookingId: result.bookingId, paymentId: result.paymentId });
     if (result.outcome === 'CONFIRMED') {
@@ -215,11 +223,17 @@ export class PaymentSettlementService {
       where: { id: input.attemptId },
       select: attemptSelect,
     });
+    if (!attempt)
+      throw new Error('Locked payment settlement aggregate disappeared');
+    if (attempt.method !== PaymentAttemptMethod.HOSTED_CHECKOUT) {
+      return { outcome: 'ATTEMPT_METHOD_MISMATCH' };
+    }
+
     const payment = await transaction.payment.findUnique({
       where: { id: input.paymentId },
       select: paymentSelect,
     });
-    if (!attempt || !payment) {
+    if (!payment) {
       throw new Error('Locked payment settlement aggregate disappeared');
     }
 
@@ -571,6 +585,7 @@ export class PaymentSettlementService {
           id: input.attemptId,
           paymentId: input.paymentId,
           provider: input.provider,
+          method: PaymentAttemptMethod.HOSTED_CHECKOUT,
           status: PaymentAttemptStatus.PENDING,
           OR: [
             { providerTransactionId: null },

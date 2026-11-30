@@ -3,6 +3,7 @@ import type { PrismaService } from '../database/prisma/prisma.service.js';
 import type { RefundService } from '../refunds/refund.service.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -29,6 +30,7 @@ type TestState = {
     id: string;
     paymentId: string;
     provider: PaymentProvider;
+    method: PaymentAttemptMethod;
     status: PaymentAttemptStatus;
     amount: bigint;
     currency: string;
@@ -61,6 +63,7 @@ type TestState = {
 };
 
 type SetupOptions = Partial<{
+  attemptMethod: PaymentAttemptMethod;
   attemptStatus: PaymentAttemptStatus;
   paymentStatus: PaymentStatus;
   bookingStatus: BookingStatus;
@@ -97,6 +100,7 @@ function setup(options: SetupOptions = {}) {
       id: 'attempt-1',
       paymentId: 'payment-1',
       provider: PaymentProvider.SEPAY,
+      method: options.attemptMethod ?? PaymentAttemptMethod.HOSTED_CHECKOUT,
       status: options.attemptStatus ?? PaymentAttemptStatus.PENDING,
       amount: 250_000n,
       currency: 'VND',
@@ -250,10 +254,12 @@ function setup(options: SetupOptions = {}) {
     }),
   } as unknown as PrismaService;
 
+  const createRefundObligation = vi.fn().mockResolvedValue({});
   return {
     service: new PaymentSettlementService(prisma, {
-      createRefundObligation: vi.fn().mockResolvedValue({}),
+      createRefundObligation,
     } as unknown as RefundService),
+    createRefundObligation,
     state,
     transaction,
   };
@@ -502,6 +508,31 @@ describe('PaymentSettlementService', () => {
     expect(state.payment.status).toBe(PaymentStatus.PENDING);
     expect(state.payment.booking.status).toBe(BookingStatus.PENDING_PAYMENT);
   });
+
+  it.each([250_000n, 300_000n])(
+    'rejects Bank QR under the settlement lock with Gateway amount %s',
+    async (amount) => {
+      const { service, state, transaction, createRefundObligation } = setup({
+        attemptMethod: PaymentAttemptMethod.BANK_QR,
+        bookingExpiresAt: PAST,
+      });
+
+      await expect(service.settle({ ...input(), amount })).resolves.toEqual({
+        outcome: 'ATTEMPT_METHOD_MISMATCH',
+      });
+      expect(
+        transaction.paymentReconciliation.createMany,
+      ).not.toHaveBeenCalled();
+      expect(createRefundObligation).not.toHaveBeenCalled();
+      expect(state.attempt.status).toBe(PaymentAttemptStatus.PENDING);
+      expect(state.attempt.providerTransactionId).toBeNull();
+      expect(state.payment.status).toBe(PaymentStatus.PENDING);
+      expect(state.payment.booking.status).toBe(BookingStatus.PENDING_PAYMENT);
+      expect(state.payment.booking.items[0]?.reservation?.status).toBe(
+        ReservationStatus.HELD,
+      );
+    },
+  );
 
   it('rolls back every state if the Reservation update count is incomplete', async () => {
     const { service, state } = setup({

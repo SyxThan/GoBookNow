@@ -1,6 +1,7 @@
 import type { PrismaService } from '../database/prisma/prisma.service.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -17,6 +18,7 @@ type AttemptOverrides = Partial<{
   bookingId: string;
   merchantReference: string;
   provider: PaymentProvider;
+  method: PaymentAttemptMethod;
   providerTransactionId: string | null;
   attemptStatus: PaymentAttemptStatus;
   paymentStatus: PaymentStatus;
@@ -28,7 +30,9 @@ type AttemptOverrides = Partial<{
   bookingCurrency: string;
 }>;
 
-function makeAttempt(overrides: AttemptOverrides = {}): MatchedPaymentAttempt {
+type AttemptFixture = MatchedPaymentAttempt & { method: PaymentAttemptMethod };
+
+function makeAttempt(overrides: AttemptOverrides = {}): AttemptFixture {
   const amount = overrides.amount ?? 250_000n;
   const currency = overrides.currency ?? 'VND';
   const paymentId = overrides.paymentId ?? 'payment-a';
@@ -37,6 +41,7 @@ function makeAttempt(overrides: AttemptOverrides = {}): MatchedPaymentAttempt {
     id: overrides.id ?? 'attempt-a',
     paymentId,
     provider: overrides.provider ?? PaymentProvider.SEPAY,
+    method: overrides.method ?? PaymentAttemptMethod.HOSTED_CHECKOUT,
     status: overrides.attemptStatus ?? PaymentAttemptStatus.PENDING,
     amount,
     currency,
@@ -72,15 +77,21 @@ function normalized(
   };
 }
 
-function setup(attempts: MatchedPaymentAttempt[]) {
+function setup(attempts: AttemptFixture[]) {
   const paymentAttempt = {
-    findUnique: vi.fn(({ where }: { where: { merchantReference: string } }) =>
-      Promise.resolve(
-        attempts.find(
-          ({ merchantReference }) =>
-            merchantReference === where.merchantReference,
-        ) ?? null,
-      ),
+    findUnique: vi.fn(
+      ({
+        where,
+      }: {
+        where: { merchantReference: string; method: PaymentAttemptMethod };
+      }) =>
+        Promise.resolve(
+          attempts.find(
+            ({ merchantReference, method }) =>
+              merchantReference === where.merchantReference &&
+              method === where.method,
+          ) ?? null,
+        ),
     ),
     findFirst: vi.fn(
       ({
@@ -130,8 +141,25 @@ describe('PaymentMatchingService', () => {
       booking: { id: 'booking-a' },
     });
     expect(paymentAttempt.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { merchantReference: 'GBKA' } }),
+      expect.objectContaining({
+        where: {
+          merchantReference: 'GBKA',
+          method: PaymentAttemptMethod.HOSTED_CHECKOUT,
+        },
+      }),
     );
+  });
+
+  it('does not resolve a Bank QR attempt from a Gateway invoice reference', async () => {
+    const { service, paymentAttempt } = setup([
+      makeAttempt({ method: PaymentAttemptMethod.BANK_QR }),
+    ]);
+
+    await expect(service.match(normalized())).resolves.toEqual({
+      matched: false,
+      reason: 'UNKNOWN_REFERENCE',
+    });
+    expect(paymentAttempt.findFirst).not.toHaveBeenCalled();
   });
 
   it('does not fall back to amount when the exact reference is unknown', async () => {
