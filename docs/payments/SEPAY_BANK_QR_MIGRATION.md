@@ -20,12 +20,12 @@
 
   Nhánh đề xuất                       `feat/sepay-bank-qr`
 
-  Trạng thái                          Draft --- chờ audit repository và
-                                      chốt quyết định dòng tiền
+  Trạng thái                          M00–M06 và M07a hoàn thành;
+                                      M07b/M08 chờ quyền và kiểm chứng SePay
 
   Ngày tạo                            2026-11-30
 
-  Người phụ trách                     Chưa phân công
+  Người phụ trách                     Codex; người dùng chốt nghiệp vụ
   -----------------------------------------------------------------------
 
 **Quy ước:** `[ ]` Chưa bắt đầu · `[~]` Đang thực hiện · `[x]` Hoàn
@@ -811,8 +811,10 @@ Cập nhật 2026-12-01 bởi Codex. Bằng chứng kỹ thuật và lệnh base
 | M04 Matching và confirmation | [x] | Hoàn thành 2026-11-30. Commit `e2ba026488545696a024b436364874ef0ab0ca48`, [PR #54](https://github.com/SyxThan/GoBookNow/pull/54), merge `1127ee9254addc4a4511d146168ee02a24c85f3c`. CI module PASS, CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46382147078), [browser E2E](https://github.com/SyxThan/GoBookNow/actions/runs/46382147141)). |
 | M05 Frontend QR checkout | [x] | Commit `9197cce`, visual fix `a489b5b`, [PR #55](https://github.com/SyxThan/GoBookNow/pull/55), merge `27b04bba662d297245dfbb5195c217cafc852feb`. CI module và tích hợp PASS ([Quality](https://github.com/SyxThan/GoBookNow/actions/runs/46432583406), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46432583333), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46432583221)). |
 | M06 Refund và Admin | [x] | Hoàn thành 2026-12-01, `feat/sepay-bank-qr-m06-refund-admin`; commits `14a3287`, `f54f277`, `187534e`. [PR #56](https://github.com/SyxThan/GoBookNow/pull/56), merge `3bde031495fdbcd3f3d7cd029b524a6354aa9ed9`. Module CI PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46489400217), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46489400353), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46489400340)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46491067373), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46491067291), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46491067375)). |
-| M07 Reconciliation, monitoring và rollout | [~] | Bắt đầu 2026-12-01 trên `feat/sepay-bank-qr-m07-reconciliation-rollout` từ `f8bdfb8`. M07a job/monitor/runbook đang triển khai; M07b API provider `[!]` do Test Mode chưa có quyền đọc. |
-| M08 Final verification và bàn giao | [ ] | Sau các module đã tích hợp. |
+| M07 Reconciliation, monitoring và rollout | [!] | M07a hoàn thành và CI tích hợp PASS; M07b bị chặn do Test Mode chưa có quyền đọc API v2. |
+| M07a Recovery nội bộ, monitor và runbook | [x] | Hoàn thành 2026-12-01. Branch `feat/sepay-bank-qr-m07-reconciliation-rollout`, HEAD `96bc15f882e93325f399fb9b19c746dba2a7c1ac`. [PR #57](https://github.com/SyxThan/GoBookNow/pull/57), merge `9feacd1567e56ad104c2f26cebfdc238b210c947`. CI module PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46588248299), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46588248372), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46588248373)). CI tích hợp PASS ([Quality/PostgreSQL](https://github.com/SyxThan/GoBookNow/actions/runs/46589602082), [journeys](https://github.com/SyxThan/GoBookNow/actions/runs/46589602261), [visual](https://github.com/SyxThan/GoBookNow/actions/runs/46589602140)). |
+| M07b Đối chiếu giao dịch provider | [!] | Test Mode chưa được cấp quyền đọc Bank Transaction API v2; chưa có client đối soát provider hoặc bằng chứng phát hiện webhook chưa tới. |
+| M08 Final verification và bàn giao | [!] | Chờ M07b và kiểm chứng HTTPS Test Mode, retry/ACK, collector/alert cùng diễn tập rollout–rollback trên staging. |
 
 ### Checklist audit M00
 
@@ -983,3 +985,17 @@ Full integration bản UUID cuối đã đạt 154/154. CI tại `af72f05` đạ
 Lượt một worker tại `1ed0db7` tiếp tục đạt 203/204 và lỗi Search laptop. Trace run `46499149559` ghi cùng lỗi mạng `ERR_NO_BUFFER_SPACE` trên chunk JS trước hydration. Đã đối chiếu [bản sửa upstream Playwright #43605](https://github.com/microsoft/playwright/pull/43605) và package thực tế 1.63.0: thiếu cờ tắt `TcpPortRandomizationWin`. Backport đúng feature entry vào runtime đã pin bằng pnpm patch, giữ Chromium 153.0.8010.12 và mọi default flag khác. Thêm LF rule chỉ cho patch và lock hash để frozen install nhất quán; không nâng hoặc thêm package. Launch kiểm chứng đã thấy đúng cờ mới, một danh sách default flags và browser version giữ nguyên. Frozen install và 24 ca lặp lại hai tình huống visual đang được xác minh trước commit.
 
 Kiểm chứng backport đạt: `pnpm install --frozen-lockfile`; kiểm tra launch args thực tế giữ 16 disabled feature flags gồm cờ TCP mới và đúng Chromium 153.0.8010.12; local visual Search và Vendor error/retry lặp 3 lần trên 4 viewport đạt 24/24 với `--update-snapshots=none`. Lượt local đầu chưa vào test do server khởi động lạnh timeout 60 giây; lượt sau khởi động thành công và đạt toàn bộ assertion/axe/screenshot. Review độc lập xác nhận patch khớp upstream, lock chỉ đổi graph của package được vá và LF được enforce. Chưa ghi full CI PASS cho bản backport trước khi có kết quả.
+
+### Đóng M07a và bàn giao blocker — 2026-12-01
+
+Các trạng thái chờ CI trong nhật ký M07a bên trên đã đóng. PR #57 đã merge vào `feat/sepay-bank-qr` tại `9feacd1567e56ad104c2f26cebfdc238b210c947`. Quality, PostgreSQL, portal journeys và visual đều PASS trên đúng module SHA `96bc15f` và integration SHA `9feacd1`; liên kết ở bảng module. Visual tích hợp xác nhận 204/204, không ghi lại baseline. Không merge branch mặc định hoặc deploy production.
+
+- [x] Phục hồi nội bộ các receipt `RECEIVED` đã lưu sau lỗi settlement, batch/cursor có giới hạn, giữ kiểm tra hạn và khóa M04. Đây là phục hồi ledger nội bộ, không phát hiện giao dịch chưa tới webhook.
+- [x] Giám sát nội bộ giao dịch tồn đọng, ngoại lệ, xung đột và Refund chờ/quá hạn; log chỉ giữ dữ liệu cho phép. Cấu hình job mặc định tắt, độc lập với cờ tạo QR.
+- [x] Backend `lint`, `typecheck`, `build`; `pnpm --filter backend test` 458/458; `test:integration` 154/154; `test:e2e` 291/291. PostgreSQL CI chạy cả thứ tự thường và đảo đạt 154 ca mỗi lượt. Browser CI đạt 15 portal journeys, 4 Bank QR và 2 Admin finance; visual/axe 204/204.
+- [x] Security/Architecture review không còn finding cản trở. Đã sửa UUID casing của audit/refund replay; regression tái hiện trước bản sửa và đạt sau sửa. Không sửa dữ kiện provider, tiền hoặc migration lịch sử.
+- [x] README, API docs, observability, env example và [runbook](SEPAY_BANK_QR_RUNBOOK.md) có hướng dẫn rollout/rollback, điều tra, phục hồi và hoàn tiền thủ công.
+- [!] M07b: Test Mode chưa có quyền đọc API v2 theo xác nhận người dùng. Chưa triển khai hoặc kiểm chứng đối chiếu statement provider/phát hiện webhook bị bỏ lỡ. Cần quyền đọc đúng môi trường và contract tài khoản, phân trang, dữ kiện tương quan trước khi triển khai phần phụ thuộc.
+- [!] M08: HTTPS Test Mode delivery, retry non-2xx, timestamp/HMAC lúc retry, ACK thực tế, collector/alert và diễn tập rollback trên staging còn NOT VERIFIED. Checklist trong runbook đã sẵn sàng; chưa đủ bằng chứng nghiệm thu toàn dự án.
+
+Worktree `D:\AIWebApplication\GoBookNow-sepay-bank-qr` dùng chung repository/remote với `D:\AIWebApplication\GoBookNow`, dành cho branch tích hợp thanh toán. Kiểm tra 2026-12-01 xác nhận thư mục gốc vẫn ở `feat/frontend-neo-brutalism`, HEAD `4fcd748`, tài liệu chưa commit `docs/SEPAY_BANK_QR_MIGRATION.md` có SHA256 `82F6067CE4C10595946BEF1A05E723369D2F2BB06484878FF82D53C107979A1C` không đổi. Không sao chép đè, chuyển branch hoặc xóa thay đổi trong thư mục gốc.
