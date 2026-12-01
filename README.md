@@ -100,13 +100,65 @@ Sau khi cập nhật code có migration mới, chạy lại `pnpm --filter backe
 
 Giao diện và đăng ký/đăng nhập local không cần khóa của nhà cung cấp bên ngoài. Để dùng đầy đủ:
 
-- Thanh toán: cấu hình SePay sandbox (`SEPAY_MERCHANT_ID`, `SEPAY_SECRET_KEY`, `SEPAY_IPN_SECRET`) và ba URL kết quả theo `.env.example`. Webhook từ nhà cung cấp cần một địa chỉ backend mà nhà cung cấp truy cập được; `localhost` chỉ dùng trên máy bạn.
+- Hosted Checkout: cấu hình SePay sandbox (`SEPAY_MERCHANT_ID`, `SEPAY_SECRET_KEY`, `SEPAY_IPN_SECRET`) và ba URL kết quả theo `.env.example`. Gateway IPN từ nhà cung cấp cần địa chỉ backend có thể truy cập từ bên ngoài.
+- Bank QR: mặc định tắt tạo QR mới. Dùng tài khoản chính TPBank theo cấu hình backend, receiver HMAC riêng và Admin để đối soát. Xem [runbook Bank QR](docs/payments/SEPAY_BANK_QR_RUNBOOK.md), [API](docs/payments/SEPAY_BANK_QR_API.md) và [cảnh báo](docs/OBSERVABILITY.md#bank-qr-recovery-and-alerts).
 - Upload ảnh dịch vụ: cấu hình các khóa Cloudinary trong backend `.env`.
 - Tài liệu xét duyệt đối tác dùng luồng lưu trữ riêng của backend; không đặt khóa bí mật vào biến `NEXT_PUBLIC_*`.
 
 Seed tạo các role hệ thống và danh mục; **không tạo tài khoản Admin/Vendor hoặc dịch vụ mẫu**. Danh sách trải nghiệm có thể rỗng cho đến khi đối tác được duyệt, xuất bản dịch vụ và mở lịch. Không có tài khoản/mật khẩu mặc định để đăng nhập Admin.
 
-## Thử thanh toán SePay sandbox trên máy local
+## Hiển thị Bank QR ngay tại checkout trên máy local
+
+Merge mã nguồn không tự cập nhật `apps/backend/.env` đang dùng. Nếu thiếu
+`SEPAY_BANK_QR_ENABLED` hoặc giá trị khác `true`, backend từ chối tạo Bank QR;
+frontend chuyển sang Hosted Checkout. `SEPAY_ENV=sandbox` điều khiển Hosted
+Checkout, không tự bật Bank QR hoặc biến QR ngân hàng thành thanh toán giả lập.
+
+Để kiểm thử luồng Bank QR, cấu hình trong `apps/backend/.env`:
+
+```dotenv
+SEPAY_BANK_QR_ENABLED=true
+SEPAY_BANK_QR_ACCOUNT_NUMBER=<so-tai-khoan-TPBank-dung-moi-truong>
+SEPAY_BANK_QR_ACCOUNT_NAME=<ten-chu-tai-khoan>
+SEPAY_BANK_WEBHOOK_SECRET=<secret-rieng-cho-bank-webhook>
+```
+
+Thay các giá trị trong dấu `<...>` bằng cấu hình thực tế; không dùng khóa Gateway
+IPN thay cho Bank webhook secret. Không commit file `.env`.
+
+Số tài khoản nhận phải là số tài khoản gốc SePay trả về trong `accountNumber`,
+không dùng alias số điện thoại dù ngân hàng cho phép chuyển tiền vào alias đó.
+Backend so khớp số tài khoản của webhook với snapshot lưu lúc tạo attempt.
+Đổi `.env` chỉ áp dụng cho attempt mới, không sửa snapshot của khoản đã tạo.
+
+Phía SePay, tạo webhook ở đúng môi trường của giao dịch, nhận tiền vào tài khoản
+chính và gửi JSON tới `https://<public-backend>/api/v1/webhooks/sepay/bank-transactions`.
+Chọn HMAC-SHA256 với cùng Bank webhook secret của backend. Nếu lọc theo mã thanh
+toán, bật nhận diện mã trong Cấu hình Công ty → Cấu hình chung và thêm mẫu `GBQ`,
+hậu tố tối thiểu/tối đa đều `20`, loại ký tự **Số và chữ**, trạng thái hoạt động.
+Nội dung giao dịch chứa mã chưa đảm bảo SePay đã nhận diện được trường `code`;
+bộ lọc **Chỉ gửi khi có mã thanh toán** có thể bỏ qua giao dịch nếu mẫu chưa khớp.
+Xem [cấu hình mã thanh toán SePay](https://developer.sepay.vn/vi/sepay-webhooks/cau-hinh-ma-thanh-toan).
+
+Sau khi cấu hình tài khoản và bên gửi Bank webhook đúng môi trường:
+
+1. Áp dụng migration bằng `pnpm --filter backend exec prisma migrate deploy`.
+2. Khởi động lại backend để nạp `.env`, rồi tạo **booking mới**. Booking đã có
+   Hosted Checkout còn hạn tiếp tục dùng phương thức đó; bật cờ không chuyển đổi
+   attempt cũ thành Bank QR.
+3. Bấm thanh toán. Checkout phải hiện **Thanh toán bằng VietQR**, tài khoản nhận,
+   số tiền và nội dung chuyển khoản ngay trên trang. Request tạo thanh toán là
+   `POST /api/v1/payments/sepay/bank-qr`, không phải form gửi sang Hosted Checkout.
+4. Xác nhận booking và vé chỉ sau khi backend xử lý Bank webhook hợp lệ. Việc QR
+   đã hiện không chứng minh webhook từ SePay đã được xác minh. Bằng chứng HTTPS,
+   retry/ACK thực tế vẫn được theo dõi trong [runbook](docs/payments/SEPAY_BANK_QR_RUNBOOK.md).
+
+Nếu vẫn redirect, kiểm tra response tạo Bank QR: `BANK_QR_DISABLED` nghĩa là cờ
+chưa bật ở backend đang chạy; `HOSTED_CHECKOUT_ACTIVE` nghĩa là booking đang có
+attempt Hosted Checkout. `BANK_QR_CONFIGURATION_INVALID` nghĩa là tài khoản nhận
+chưa hợp lệ; lỗi này không được tự chuyển sang Hosted Checkout.
+
+## Thử Hosted Checkout SePay sandbox trên máy local
 
 Sandbox vẫn gửi IPN thật để xác nhận booking và cấp vé. Trang SePay báo thành công
 hoặc URL có `return=success` chưa đủ để GoBookNow xác nhận thanh toán.

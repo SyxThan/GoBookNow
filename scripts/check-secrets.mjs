@@ -25,7 +25,7 @@ function violations(path, source) {
     found.push([1, "tracked-runtime-env"]);
   for (const [index, line] of source.split(/\r?\n/).entries()) {
     if (
-      /^\s*NEXT_PUBLIC_(?:JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|SEPAY_SECRET_KEY|SEPAY_IPN_SECRET|TICKET_TOKEN_SECRET|SENTRY_AUTH_TOKEN|DATABASE_URL|CLOUDINARY_API_SECRET)\s*[:=]/.test(
+      /^\s*NEXT_PUBLIC_(?:JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|SEPAY_SECRET_KEY|SEPAY_IPN_SECRET|SEPAY_BANK_WEBHOOK_SECRET|TICKET_TOKEN_SECRET|SENTRY_AUTH_TOKEN|DATABASE_URL|CLOUDINARY_API_SECRET)\s*[:=]/.test(
         line,
       )
     )
@@ -35,7 +35,7 @@ function violations(path, source) {
     // Check actual literal environment assignments, including accidental server
     // secrets exposed through NEXT_PUBLIC_. Blank values/references are fine.
     const assignment = line.match(
-      /^\s*(?:NEXT_PUBLIC_)?(?:JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|SEPAY_SECRET_KEY|SEPAY_IPN_SECRET|TICKET_TOKEN_SECRET|SENTRY_AUTH_TOKEN)\s*[:=]\s*['"]?([^'"\s,}]+)/,
+      /^\s*(?:NEXT_PUBLIC_)?(?:JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|SEPAY_SECRET_KEY|SEPAY_IPN_SECRET|SEPAY_BANK_WEBHOOK_SECRET|TICKET_TOKEN_SECRET|SENTRY_AUTH_TOKEN)\s*[:=]\s*['"]?([^'"\s,}]+)/,
     );
     const fixture = /(?:\.spec\.[jt]sx?$|(?:^|\/)test\/)/.test(path);
     const reference =
@@ -68,6 +68,14 @@ assert.equal(
   0,
 );
 assert.equal(violations(".env.example", "SENTRY_AUTH_TOKEN=").length, 0);
+assert.equal(
+  violations(".env.example", "SEPAY_BANK_WEBHOOK_SECRET=").length,
+  0,
+);
+assert.equal(
+  violations(".env.example", "NEXT_PUBLIC_SEPAY_BANK_WEBHOOK_SECRET=").length,
+  1,
+);
 assert.equal(
   violations(".env.example", "NEXT_PUBLIC_SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN")
     .length,

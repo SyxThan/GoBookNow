@@ -15,9 +15,8 @@ import {
 import { PrismaService } from '../database/prisma/prisma.service.js';
 import type { BookingRefundResult } from '../bookings/cancellation/cancellation-policy.types.js';
 
-const refundSelect = {
+export const refundDetailsSelect = {
   id: true,
-  paymentId: true,
   idempotencyKey: true,
   status: true,
   kind: true,
@@ -28,8 +27,18 @@ const refundSelect = {
   requestedAt: true,
   succeededAt: true,
   cancelledAt: true,
+  approvedAt: true,
+  approvedByUserId: true,
+  executedByUserId: true,
+  transferReference: true,
+  evidenceNote: true,
   createdAt: true,
   updatedAt: true,
+} as const;
+
+export const refundSelect = {
+  ...refundDetailsSelect,
+  paymentId: true,
 } as const satisfies Prisma.RefundSelect;
 
 export type RefundRecord = Prisma.RefundGetPayload<{
@@ -166,16 +175,26 @@ export class RefundService {
     refundId: string,
     transaction?: RefundTransactionClient,
   ): Promise<RefundRecord> {
-    if (transaction) {
-      return (
-        await this.markRefundSucceededInTransaction(transaction, refundId)
-      ).refund;
-    }
-    const result = await this.prisma.$transaction((tx) =>
-      this.markRefundSucceededInTransaction(tx, refundId),
-    );
-    if (result.changed) this.logRefund('refund_succeeded', result.refund);
-    return result.refund;
+    // Historical success is still replayable. New success requires the
+    // approval and evidence workflow coupled to the audit log.
+    const readSucceeded = async (tx: RefundTransactionClient) => {
+      const refund = await this.lockAndLoadRefund(tx, refundId);
+      if (refund.status === RefundStatus.SUCCEEDED) return refund;
+      if (refund.status === RefundStatus.CANCELLED) {
+        throw this.invalidTransition(
+          RefundStatus.CANCELLED,
+          RefundStatus.SUCCEEDED,
+        );
+      }
+      throw new ConflictException({
+        code: 'REFUND_TRANSFER_EVIDENCE_REQUIRED',
+        message:
+          'Record approved refund transfer evidence through the admin workflow.',
+      });
+    };
+    return transaction
+      ? readSucceeded(transaction)
+      : this.prisma.$transaction(readSucceeded);
   }
 
   async cancelPendingRefund(
@@ -312,30 +331,6 @@ export class RefundService {
     };
   }
 
-  private async markRefundSucceededInTransaction(
-    transaction: RefundTransactionClient,
-    refundId: string,
-  ): Promise<TransitionResult> {
-    const refund = await this.lockAndLoadRefund(transaction, refundId);
-    if (refund.status === RefundStatus.SUCCEEDED) {
-      return { refund, changed: false };
-    }
-    if (refund.status === RefundStatus.CANCELLED) {
-      throw this.invalidTransition(
-        RefundStatus.CANCELLED,
-        RefundStatus.SUCCEEDED,
-      );
-    }
-
-    const now = await this.getDatabaseNow(transaction);
-    const updated = await transaction.refund.update({
-      where: { id: refund.id },
-      data: { status: RefundStatus.SUCCEEDED, succeededAt: now },
-      select: refundSelect,
-    });
-    return { refund: updated, changed: true };
-  }
-
   private async cancelPendingRefundInTransaction(
     transaction: RefundTransactionClient,
     refundId: string,
@@ -360,7 +355,7 @@ export class RefundService {
     return { refund: updated, changed: true };
   }
 
-  private async lockAndLoadRefund(
+  async lockAndLoadRefund(
     transaction: RefundTransactionClient,
     refundId: string,
   ): Promise<RefundRecord> {

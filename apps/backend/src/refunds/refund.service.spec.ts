@@ -31,6 +31,11 @@ function makeRefund(overrides: Partial<RefundRecord> = {}): RefundRecord {
     requestedAt: NOW,
     succeededAt: null,
     cancelledAt: null,
+    approvedAt: null,
+    approvedByUserId: null,
+    executedByUserId: null,
+    transferReference: null,
+    evidenceNote: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -260,16 +265,13 @@ describe('RefundService', () => {
     );
   });
 
-  it('marks PENDING as SUCCEEDED using database time', async () => {
+  it('does not mark PENDING as SUCCEEDED without the audited admin workflow', async () => {
     const { service, transaction } = setupTransition(makeRefund());
-    const refund = await service.markRefundSucceeded(REFUND_ID);
-    expect(refund.status).toBe(RefundStatus.SUCCEEDED);
-    expect(refund.succeededAt).toEqual(NOW);
-    expect(transaction.refund.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { status: RefundStatus.SUCCEEDED, succeededAt: NOW },
-      }),
+    await expectErrorCode(
+      service.markRefundSucceeded(REFUND_ID),
+      'REFUND_TRANSFER_EVIDENCE_REQUIRED',
     );
+    expect(transaction.refund.update).not.toHaveBeenCalled();
   });
 
   it('does not rewrite succeededAt when success is retried', async () => {

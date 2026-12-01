@@ -13,7 +13,7 @@ for (const [name, path, heading] of routes) {
         errors.push(message.text());
     });
     await installVisualFixtures(page);
-    await page.clock.install({ time: new Date("2099-10-25T12:00:00Z") });
+    await page.clock.setFixedTime(new Date("2099-10-25T12:00:00Z"));
     await page.goto(path);
     await expect(
       page.getByRole("heading", { level: 1, name: heading, exact: true }),

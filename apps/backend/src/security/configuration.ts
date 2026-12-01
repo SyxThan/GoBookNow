@@ -53,18 +53,35 @@ export function validateProduction(config: ConfigService) {
   origins(config);
   trustedProxies(config);
   if (config.get('NODE_ENV') !== 'production') return;
-  for (const key of [
+  const secretKeys = [
     'JWT_ACCESS_SECRET',
     'SEPAY_IPN_SECRET',
     'SEPAY_SECRET_KEY',
     'TICKET_TOKEN_SECRET',
-  ]) {
+  ];
+  const bankWebhookSecret = config.get<string>('SEPAY_BANK_WEBHOOK_SECRET');
+  if (
+    config.get<string>('SEPAY_BANK_QR_ENABLED') === 'true' ||
+    bankWebhookSecret
+  ) {
+    secretKeys.push('SEPAY_BANK_WEBHOOK_SECRET');
+  }
+  for (const key of secretKeys) {
     const value = config.get<string>(key) ?? '';
     if (
+      !value.trim() ||
       Buffer.byteLength(value) < 32 ||
       /change.?me|placeholder|e2e-only|integration-only|your[_-]/i.test(value)
     )
       throw new Error(`Production requires a non-placeholder ${key}`);
+  }
+  if (
+    bankWebhookSecret &&
+    [config.get('SEPAY_IPN_SECRET'), config.get('SEPAY_SECRET_KEY')].includes(
+      bankWebhookSecret,
+    )
+  ) {
+    throw new Error('Production requires a distinct SEPAY_BANK_WEBHOOK_SECRET');
   }
   if (String(config.get('AUTH_COOKIE_SECURE')) !== 'true')
     throw new Error('Production refresh cookies require Secure=true');

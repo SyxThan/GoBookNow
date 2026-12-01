@@ -135,6 +135,16 @@ export class SepayIpnService {
       throw error;
     }
 
+    if (settlement.outcome === 'ATTEMPT_METHOD_MISMATCH') {
+      await recordPaymentReconciliation(
+        this.prisma,
+        input,
+        'UNKNOWN_REFERENCE',
+      );
+      this.warn('UNKNOWN_REFERENCE', dto);
+      return { success: true };
+    }
+
     // Confirmation is durable already. An issuance failure returns 5xx; a replay
     // re-enters ALREADY_CONFIRMED and repairs missing sequences without rotating tokens.
     if (

@@ -1,9 +1,9 @@
 name: Three portal journeys E2E
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, main, feat/sepay-bank-qr]
   push:
-    branches: [test/e2e, chore/security-observability, feat/frontend-neo-brutalism]
+    branches: [test/e2e, chore/security-observability, feat/frontend-neo-brutalism, feat/sepay-bank-qr]
   workflow_dispatch:
 
 jobs:
@@ -30,6 +30,7 @@ jobs:
       BACKEND_BASE_URL: http://127.0.0.1:3101
       VENDOR_E2E_BASE_URL: http://127.0.0.1:3102
       ADMIN_E2E_BASE_URL: http://127.0.0.1:3103
+      E2E_REVIEW_SCREENSHOTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -45,6 +46,10 @@ jobs:
         run: pnpm --filter frontend exec playwright install --with-deps chromium
       - name: Run real Customer, Vendor and Admin journeys on desktop and mobile
         run: pnpm test:e2e
+      - name: Run synthetic Bank QR journeys on desktop and mobile
+        run: pnpm --filter backend exec node ../frontend/node_modules/@playwright/test/cli.js test --config ../frontend/e2e/journey/playwright.bank-qr.config.mts
+      - name: Run Admin bank reconciliation and evidenced refund journeys
+        run: pnpm --filter backend exec node ../frontend/node_modules/@playwright/test/cli.js test --config ../frontend/e2e/journey/playwright.admin-finance.config.mts
       - name: Upload sensitive synthetic test artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -52,6 +57,8 @@ jobs:
           name: portal-journey-diagnostics
           path: |
             apps/frontend/playwright-report/journey/
+            apps/frontend/playwright-report/bank-qr-journey/
+            apps/frontend/playwright-report/admin-finance-journey/
             apps/frontend/test-results/
           retention-days: 7
           if-no-files-found: ignore

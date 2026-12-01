@@ -5,11 +5,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   createBookingHold,
+  getBankQrPayment,
+  getMyBooking,
+  getPaymentResult,
   getPublicService,
+  initiateBankQrPayment,
   initiateSePayPayment,
   listPublicSlots,
   validateVoucher,
   type BookingHoldResponse,
+  type BankQrPaymentResponse,
+  type CustomerBooking,
   type PublicServiceDetail,
   type PublicSlot,
 } from "@/lib/api-client";
@@ -50,7 +56,11 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
   return {
     ...actual,
     createBookingHold: vi.fn(),
+    getBankQrPayment: vi.fn(),
+    getMyBooking: vi.fn(),
+    getPaymentResult: vi.fn(),
     getPublicService: vi.fn(),
+    initiateBankQrPayment: vi.fn(),
     initiateSePayPayment: vi.fn(),
     listPublicSlots: vi.fn(),
     login: vi.fn(),
@@ -131,6 +141,58 @@ const booking: BookingHoldResponse = {
   ],
 };
 
+const bankPayment: BankQrPaymentResponse = {
+  method: "BANK_QR",
+  paymentId: "payment-a",
+  attemptId: "attempt-a",
+  amount: "240000",
+  currency: "VND",
+  bankAccount: {
+    bankCode: "TPBank",
+    accountNumber: "0000000001",
+    accountName: "GoBook Test",
+  },
+  transferContent: "GBQ0123456789ABCDEF0123",
+  qrUrl:
+    "https://vietqr.app/img?acc=0000000001&bank=TPBank&amount=240000&des=GBQ0123456789ABCDEF0123",
+  serverTime: "2001-01-01T00:00:00.000Z",
+  expiresAt: "2001-01-01T00:02:00.000Z",
+};
+
+function bookingDetail(
+  overrides: Partial<CustomerBooking> = {},
+): CustomerBooking {
+  return {
+    id: booking.id,
+    bookingCode: booking.bookingCode,
+    bookingStatus: "PENDING_PAYMENT",
+    displayStatus: "WAITING_PAYMENT",
+    createdAt: new Date().toISOString(),
+    expiresAt: booking.expiresAt,
+    serverTime: new Date().toISOString(),
+    confirmedAt: null,
+    subtotalAmount: booking.subtotalAmount,
+    voucherDiscountAmount: "0",
+    totalAmount: booking.totalAmount,
+    currency: "VND",
+    canInitiatePayment: true,
+    ticketCount: 0,
+    paymentSummary: null,
+    items: [],
+    refunds: [],
+    ...overrides,
+  };
+}
+
+const pendingPayment = {
+  id: bankPayment.paymentId,
+  status: "PENDING",
+  amount: bankPayment.amount,
+  currency: bankPayment.currency,
+  booking: { id: booking.id, status: "PENDING_PAYMENT" },
+  expiresAt: bankPayment.expiresAt,
+} as const;
+
 function renderCheckout() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -147,7 +209,11 @@ describe("BookingCheckoutClient hold behavior", () => {
     window.sessionStorage.clear();
     routerPush.mockReset();
     vi.mocked(createBookingHold).mockReset();
+    vi.mocked(getBankQrPayment).mockReset();
+    vi.mocked(getMyBooking).mockReset();
+    vi.mocked(getPaymentResult).mockReset();
     vi.mocked(getPublicService).mockReset();
+    vi.mocked(initiateBankQrPayment).mockReset();
     vi.mocked(initiateSePayPayment).mockReset();
     vi.mocked(listPublicSlots).mockReset();
     vi.mocked(validateVoucher).mockReset();
@@ -155,6 +221,14 @@ describe("BookingCheckoutClient hold behavior", () => {
     saveCheckoutDraft(draft, window.sessionStorage);
     replaceHoldAttempt(draft, window.sessionStorage, () => "stable-key");
     window.sessionStorage.setItem("gobook.accessToken", "customer-token");
+    vi.mocked(getMyBooking).mockImplementation(async () => bookingDetail());
+    vi.mocked(getBankQrPayment).mockRejectedValue(
+      new ApiError(404, "No attempt", "BANK_QR_ATTEMPT_NOT_FOUND"),
+    );
+    vi.mocked(initiateBankQrPayment).mockRejectedValue(
+      new ApiError(409, "Disabled", "BANK_QR_DISABLED"),
+    );
+    vi.mocked(getPaymentResult).mockResolvedValue(pendingPayment);
     vi.mocked(getPublicService).mockResolvedValue(service);
     vi.mocked(listPublicSlots).mockResolvedValue({
       items: [slot],
@@ -420,5 +494,101 @@ describe("BookingCheckoutClient hold behavior", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByText("provider internal details")).toBeNull();
+  });
+
+  it("displays the backend QR with server time and waits for authoritative confirmation", async () => {
+    saveHeldBooking(
+      { serviceSlug: draft.serviceSlug, booking },
+      window.sessionStorage,
+    );
+    vi.mocked(initiateBankQrPayment).mockResolvedValue(bankPayment);
+    renderCheckout();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Thanh toán với SePay" }),
+    );
+
+    expect(
+      await screen.findByRole("img", { name: "Mã VietQR thanh toán" }),
+    ).toHaveAttribute("src", bankPayment.qrUrl);
+    expect(screen.getByText(bankPayment.transferContent)).toBeVisible();
+    expect(
+      screen.getByLabelText("Thời gian thanh toán còn 2 phút 0 giây"),
+    ).toBeVisible();
+    expect(screen.queryByText("Thanh toán thành công")).toBeNull();
+    expect(initiateSePayPayment).not.toHaveBeenCalled();
+    expect(submitExternalPaymentForm).not.toHaveBeenCalled();
+
+    vi.mocked(getPaymentResult).mockResolvedValue({
+      ...pendingPayment,
+      status: "SUCCEEDED",
+      booking: { id: booking.id, status: "CONFIRMED" },
+    });
+    const refresh = await screen.findByRole("button", {
+      name: "Kiểm tra thanh toán",
+    });
+    fireEvent.click(refresh);
+
+    expect(
+      await screen.findByRole("heading", { name: "Thanh toán thành công" }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Xem vé QR" })).toHaveAttribute(
+      "href",
+      `/bookings/${booking.id}#tickets`,
+    );
+  });
+
+  it("restores an existing QR through GET without a payment mutation", async () => {
+    saveHeldBooking(
+      { serviceSlug: draft.serviceSlug, booking },
+      window.sessionStorage,
+    );
+    vi.mocked(getMyBooking).mockResolvedValue(
+      bookingDetail({
+        paymentSummary: {
+          paymentId: bankPayment.paymentId,
+          status: "PENDING",
+          amount: bankPayment.amount,
+          currency: "VND",
+          attemptStatus: "PENDING",
+          merchantReference: bankPayment.transferContent,
+        },
+      }),
+    );
+    vi.mocked(getBankQrPayment).mockResolvedValue(bankPayment);
+    renderCheckout();
+
+    expect(
+      await screen.findByRole("heading", { name: "Thanh toán bằng VietQR" }),
+    ).toBeVisible();
+    expect(getBankQrPayment).toHaveBeenCalledWith(
+      booking.id,
+      "customer-token",
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    expect(initiateBankQrPayment).not.toHaveBeenCalled();
+    expect(initiateSePayPayment).not.toHaveBeenCalled();
+  });
+
+  it("keeps ambiguous Bank QR initiation errors in the page rather than opening Hosted Checkout", async () => {
+    saveHeldBooking(
+      { serviceSlug: draft.serviceSlug, booking },
+      window.sessionStorage,
+    );
+    vi.mocked(initiateBankQrPayment).mockRejectedValue(
+      new TypeError("connection dropped"),
+    );
+    renderCheckout();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Thanh toán với SePay" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Thử thanh toán lại" }),
+    ).toBeVisible();
+    expect(initiateSePayPayment).not.toHaveBeenCalled();
+    expect(submitExternalPaymentForm).not.toHaveBeenCalled();
   });
 });

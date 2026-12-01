@@ -1,6 +1,10 @@
 import { reportUnexpected, validRequestId } from "./monitoring";
 import { rememberBooking } from "./recent-bookings";
-import { clearCheckoutDraft, clearHeldBooking, clearHoldAttempt } from "./booking-storage";
+import {
+  clearCheckoutDraft,
+  clearHeldBooking,
+  clearHoldAttempt,
+} from "./booking-storage";
 
 const PORTAL_KIND = process.env.NEXT_PUBLIC_PORTAL_KIND ?? "customer";
 const correlation = () => ({
@@ -93,7 +97,106 @@ export type PaymentResult = {
     status: "PENDING_PAYMENT" | "CONFIRMED" | "EXPIRED" | "CANCELLED";
   };
   expiresAt: string | null;
+  bankQrReviewRequired?: true;
 };
+
+export type CustomerBooking = {
+  id: string;
+  bookingCode: string;
+  bookingStatus: "PENDING_PAYMENT" | "CONFIRMED" | "EXPIRED" | "CANCELLED";
+  displayStatus:
+    | "WAITING_PAYMENT"
+    | "WAITING_CONFIRMATION"
+    | "CONFIRMED"
+    | "EXPIRED"
+    | "CANCELLED"
+    | "REFUND_PENDING"
+    | "REFUND_COMPLETED";
+  createdAt: string;
+  expiresAt: string | null;
+  confirmedAt: string | null;
+  serverTime: string;
+  subtotalAmount: string;
+  voucherDiscountAmount: string;
+  totalAmount: string;
+  currency: string;
+  canInitiatePayment: boolean;
+  ticketCount: number;
+  items: Array<{
+    id: string;
+    serviceId: string;
+    serviceTitle: string;
+    slotStartAt: string;
+    slotEndAt: string;
+    quantity: number;
+    unitPriceAmount: string;
+    subtotalAmount: string;
+    voucherDiscountAmount: string;
+  }>;
+  paymentSummary: {
+    paymentId: string;
+    status: "PENDING" | "SUCCEEDED" | "EXPIRED" | "CANCELLED";
+    amount: string;
+    currency: string;
+    attemptStatus:
+      "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "EXPIRED" | null;
+    merchantReference: string | null;
+  } | null;
+  refunds: Array<{
+    id: string;
+    status: "PENDING" | "SUCCEEDED" | "CANCELLED";
+    kind: "PARTIAL" | "FULL";
+    reason: "BOOKING_CANCELLATION" | "MANUAL_ADJUSTMENT" | "SYSTEM_CORRECTION";
+    amount: string;
+    currency: string;
+    requestedAt: string;
+  }>;
+};
+
+export type CustomerBookingList = {
+  items: CustomerBooking[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  serverTime: string;
+};
+
+export function listMyBookings(
+  query: {
+    status?: CustomerBooking["bookingStatus"];
+    search?: string;
+    from?: string;
+    to?: string;
+    page?: number;
+    limit?: number;
+  },
+  accessToken: string | null,
+  onToken: (token: string | null) => void,
+  signal?: AbortSignal,
+): Promise<CustomerBookingList> {
+  const search = queryString(query);
+  return apiRequest(
+    `/bookings/me${search ? `?${search}` : ""}`,
+    { method: "GET", signal },
+    accessToken,
+    onToken,
+  );
+}
+
+export function getMyBooking(
+  bookingId: string,
+  accessToken: string | null,
+  onToken: (token: string | null) => void,
+  signal?: AbortSignal,
+): Promise<CustomerBooking> {
+  return apiRequest(
+    `/bookings/${encodeURIComponent(bookingId)}`,
+    { method: "GET", signal },
+    accessToken,
+    onToken,
+  );
+}
 
 export type SePayInitiationResponse = {
   paymentId: string;
@@ -107,6 +210,23 @@ export type SePayInitiationResponse = {
   method: "POST";
   formFields: Record<string, string>;
   expiresAt: string;
+};
+
+export type BankQrPaymentResponse = {
+  paymentId: string;
+  attemptId: string;
+  method: "BANK_QR";
+  amount: string;
+  currency: "VND";
+  bankAccount: {
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+  };
+  transferContent: string;
+  qrUrl: string;
+  expiresAt: string;
+  serverTime: string;
 };
 
 export type PublicServiceDetail = {
@@ -480,7 +600,9 @@ export function listPublicSlots(
   );
 }
 
-async function refreshAccessToken(signal?: AbortSignal | null): Promise<string> {
+async function refreshAccessToken(
+  signal?: AbortSignal | null,
+): Promise<string> {
   const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
     method: "POST",
     credentials: "include",
@@ -599,7 +721,10 @@ export function createBookingHold(
     },
     accessToken,
     onToken,
-  ).then(result => { rememberBooking(result.id); return result; });
+  ).then((result) => {
+    rememberBooking(result.id);
+    return result;
+  });
 }
 
 export type VoucherQuote = {
@@ -642,6 +767,39 @@ export function initiateSePayPayment(
   );
 }
 
+export function initiateBankQrPayment(
+  bookingId: string,
+  accessToken: string | null,
+  onToken: (token: string | null) => void,
+  signal?: AbortSignal,
+): Promise<BankQrPaymentResponse> {
+  return apiRequest<BankQrPaymentResponse>(
+    "/payments/sepay/bank-qr",
+    {
+      method: "POST",
+      body: JSON.stringify({ bookingId }),
+      cache: "no-store",
+      signal,
+    },
+    accessToken,
+    onToken,
+  );
+}
+
+export function getBankQrPayment(
+  bookingId: string,
+  accessToken: string | null,
+  onToken: (token: string | null) => void,
+  signal?: AbortSignal,
+): Promise<BankQrPaymentResponse> {
+  return apiRequest<BankQrPaymentResponse>(
+    `/payments/sepay/bank-qr?bookingId=${encodeURIComponent(bookingId)}`,
+    { method: "GET", cache: "no-store", signal },
+    accessToken,
+    onToken,
+  );
+}
+
 export async function apiDownload(
   path: string,
   accessToken: string | null,
@@ -677,10 +835,13 @@ export function getPaymentResult(
 ): Promise<PaymentResult> {
   return apiRequest<PaymentResult>(
     `/payments/${encodeURIComponent(paymentId)}`,
-    { method: "GET", signal },
+    { method: "GET", cache: "no-store", signal },
     accessToken,
     onToken,
-  ).then(result => { rememberBooking(result.booking.id); return result; });
+  ).then((result) => {
+    rememberBooking(result.booking.id);
+    return result;
+  });
 }
 
 export function getBookingTickets(
@@ -694,7 +855,10 @@ export function getBookingTickets(
     { method: "GET", signal },
     accessToken,
     onToken,
-  ).then(result => { rememberBooking(result.bookingId); return result; });
+  ).then((result) => {
+    rememberBooking(result.bookingId);
+    return result;
+  });
 }
 
 export function getBookingReviewEligibility(

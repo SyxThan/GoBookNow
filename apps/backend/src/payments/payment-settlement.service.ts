@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { bindContext } from '../observability/context.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -11,6 +12,7 @@ import {
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma/prisma.service.js';
 import { RefundService } from '../refunds/refund.service.js';
+import { lockBookingPaymentEntitlements } from './payment-entitlement-locks.js';
 import { recordPaymentReconciliation } from './payment-reconciliation.js';
 
 type SettlementTransactionClient = Pick<
@@ -40,6 +42,7 @@ export interface PaymentSettlementInput {
 
 export type PaymentSettlementReconciliationReason =
   | 'PAYMENT_NOT_PROCESSABLE'
+  | 'PAYMENT_ALREADY_ALLOCATED'
   | 'PAYMENT_BOOKING_MISMATCH'
   | 'FINANCIAL_SNAPSHOT_MISMATCH'
   | 'TRANSACTION_ID_CONFLICT'
@@ -62,6 +65,7 @@ type SettlementResultBase = Readonly<{
 }>;
 
 export type PaymentSettlementResult =
+  | Readonly<{ outcome: 'ATTEMPT_METHOD_MISMATCH' }>
   | (SettlementResultBase &
       Readonly<{
         outcome: 'CONFIRMED';
@@ -82,6 +86,7 @@ const attemptSelect = {
   id: true,
   paymentId: true,
   provider: true,
+  method: true,
   status: true,
   amount: true,
   currency: true,
@@ -96,6 +101,7 @@ const paymentSelect = {
   amount: true,
   currency: true,
   succeededAt: true,
+  appliedBankTransaction: { select: { id: true } },
   booking: {
     select: {
       id: true,
@@ -155,7 +161,10 @@ export class PaymentSettlementService {
       const settled = await this.settleInTransaction(transaction, input);
       if (settled.outcome === 'RECONCILIATION_REQUIRED') {
         const attempt = await transaction.paymentAttempt.findUnique({
-          where: { id: input.attemptId },
+          where: {
+            id: input.attemptId,
+            method: PaymentAttemptMethod.HOSTED_CHECKOUT,
+          },
           select: { merchantReference: true },
         });
         if (!attempt) throw new Error('Locked payment attempt disappeared');
@@ -181,6 +190,8 @@ export class PaymentSettlementService {
       }
       return settled;
     });
+
+    if (result.outcome === 'ATTEMPT_METHOD_MISMATCH') return result;
 
     bindContext({ bookingId: result.bookingId, paymentId: result.paymentId });
     if (result.outcome === 'CONFIRMED') {
@@ -215,11 +226,17 @@ export class PaymentSettlementService {
       where: { id: input.attemptId },
       select: attemptSelect,
     });
+    if (!attempt)
+      throw new Error('Locked payment settlement aggregate disappeared');
+    if (attempt.method !== PaymentAttemptMethod.HOSTED_CHECKOUT) {
+      return { outcome: 'ATTEMPT_METHOD_MISMATCH' };
+    }
+
     const payment = await transaction.payment.findUnique({
       where: { id: input.paymentId },
       select: paymentSelect,
     });
-    if (!attempt || !payment) {
+    if (!payment) {
       throw new Error('Locked payment settlement aggregate disappeared');
     }
 
@@ -271,6 +288,13 @@ export class PaymentSettlementService {
       attempt.providerTransactionId === input.providerTransactionId;
     const paymentNeedsSuccess = payment.status === PaymentStatus.PENDING;
     const paymentAlreadySucceeded = payment.status === PaymentStatus.SUCCEEDED;
+
+    if (
+      payment.appliedBankTransaction ||
+      (paymentAlreadySucceeded && !attemptAlreadySucceeded)
+    ) {
+      return this.reconciliation(base, 'PAYMENT_ALREADY_ALLOCATED');
+    }
 
     if (
       (!attemptNeedsSuccess && !attemptAlreadySucceeded) ||
@@ -528,24 +552,11 @@ export class PaymentSettlementService {
       WHERE "id" = ${input.attemptId}::uuid
       FOR UPDATE
     `);
-    const reservationRows = await transaction.$queryRaw<LockedRow[]>(
-      Prisma.sql`
-        SELECT r."id"
-        FROM "reservations" r
-        INNER JOIN "booking_items" bi ON bi."id" = r."booking_item_id"
-        WHERE bi."booking_id" = ${input.bookingId}::uuid
-        ORDER BY r."id" ASC
-        FOR UPDATE
-      `,
-    );
-    await transaction.$queryRaw<LockedRow[]>(Prisma.sql`
-      SELECT "id" FROM "voucher_claims" WHERE "booking_id" = ${input.bookingId}::uuid FOR UPDATE
-    `);
-
     if (!bookingRows[0] || !paymentRows[0] || !attemptRows[0]) {
       throw new Error('Failed to lock payment settlement aggregate');
     }
-    return reservationRows.map(({ id }) => id);
+
+    return lockBookingPaymentEntitlements(transaction, input.bookingId);
   }
 
   private async getDatabaseNow(
@@ -571,6 +582,7 @@ export class PaymentSettlementService {
           id: input.attemptId,
           paymentId: input.paymentId,
           provider: input.provider,
+          method: PaymentAttemptMethod.HOSTED_CHECKOUT,
           status: PaymentAttemptStatus.PENDING,
           OR: [
             { providerTransactionId: null },
