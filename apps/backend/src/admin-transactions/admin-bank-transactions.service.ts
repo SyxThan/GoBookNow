@@ -205,14 +205,17 @@ export class AdminBankTransactionsService {
       const records = await this.prisma.auditLog.findMany({
         where: {
           entityType: AuditEntityType.BANK_TRANSACTION,
-          entityId: { in: rows.map(({ id }) => id) },
+          entityId: { in: rows.map(({ id }) => id), mode: 'insensitive' },
           action: AuditAction.BANK_TRANSACTION_RESOLVED,
         },
         distinct: ['entityId'],
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { entityId: true, metadata: true, createdAt: true },
       });
-      for (const record of records) resolutions.set(record.entityId, record);
+      for (const record of records) {
+        const canonicalId = record.entityId.toLowerCase();
+        if (!resolutions.has(canonicalId)) resolutions.set(canonicalId, record);
+      }
     }
     return {
       data: rows.map((row) => listItem(row, resolutions.get(row.id))),
@@ -231,7 +234,10 @@ export class AdminBankTransactionsService {
     if (!row) throw missingLedger();
     const [events, resolution] = await Promise.all([
       this.prisma.auditLog.findMany({
-        where: { entityType: AuditEntityType.BANK_TRANSACTION, entityId: id },
+        where: {
+          entityType: AuditEntityType.BANK_TRANSACTION,
+          entityId: { equals: row.id, mode: 'insensitive' },
+        },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 50,
         select: {
@@ -242,7 +248,7 @@ export class AdminBankTransactionsService {
           createdAt: true,
         },
       }),
-      latestBankResolution(this.prisma, id),
+      latestBankResolution(this.prisma, row.id),
     ]);
     const item = listItem(row, resolution);
     const activeRefund = row.bankRefunds.some(
@@ -315,6 +321,7 @@ export class AdminBankTransactionsService {
         const ledger = await transaction.paymentProviderTransaction.findUnique({
           where: { id },
           select: {
+            id: true,
             status: true,
             accountNumber: true,
             subAccount: true,
@@ -330,14 +337,14 @@ export class AdminBankTransactionsService {
               'Bank transaction does not require a discrepancy disposition.',
           });
         }
-        const existing = await latestBankResolution(transaction, id);
+        const existing = await latestBankResolution(transaction, ledger.id);
         if (isCurrentBankResolution(existing?.metadata, conflictCount)) return;
         await this.audit.create(
           {
             actorUserId,
             action: AuditAction.BANK_TRANSACTION_RESOLVED,
             entityType: AuditEntityType.BANK_TRANSACTION,
-            entityId: id,
+            entityId: ledger.id,
             metadata: {
               reason: redactReconciliationReason(
                 reason,

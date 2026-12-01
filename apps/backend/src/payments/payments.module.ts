@@ -9,6 +9,9 @@ import { PaymentMatchingService } from './payment-matching.service.js';
 import { PaymentSettlementService } from './payment-settlement.service.js';
 import { PaymentsService } from './payments.service.js';
 import { SepayBankPaymentService } from './sepay-bank-payment.service.js';
+import { SepayBankMonitorService } from './sepay-bank-monitor.service.js';
+import { SepayBankReconciliationService } from './sepay-bank-reconciliation.service.js';
+import { SepayBankReconciliationScheduler } from './sepay-bank-reconciliation.scheduler.js';
 import { SepayBankWebhookAuthGuard } from './sepay-bank-webhook-auth.guard.js';
 import { SepayBankWebhookController } from './sepay-bank-webhook.controller.js';
 import { SepayBankWebhookService } from './sepay-bank-webhook.service.js';
@@ -42,6 +45,9 @@ import { SepayPaymentProvider } from './providers/sepay/sepay-payment.provider.j
     SepayBankWebhookAuthGuard,
     SepayBankWebhookService,
     SepayBankPaymentService,
+    SepayBankMonitorService,
+    SepayBankReconciliationService,
+    SepayBankReconciliationScheduler,
     SepayPaymentProvider,
     {
       provide: PAYMENT_CHECKOUT_PROVIDER,
