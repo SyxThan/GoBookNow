@@ -43,6 +43,7 @@ async function dialogFits(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await installVisualFixtures(page);
+  await page.clock.setFixedTime(new Date("2099-10-25T12:00:00Z"));
 });
 
 test("QR dialog: keyboard focus, Escape, restore and 320px fit", async ({

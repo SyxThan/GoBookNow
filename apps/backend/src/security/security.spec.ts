@@ -69,6 +69,35 @@ describe('Security configuration', () => {
         new ConfigService({ ...values, RATE_LIMIT_SINGLE_INSTANCE: 'false' }),
       ),
     ).toThrow();
+    expect(() =>
+      validateProduction(
+        new ConfigService({
+          ...values,
+          SEPAY_BANK_QR_ENABLED: 'true',
+          SEPAY_BANK_WEBHOOK_SECRET: '',
+        }),
+      ),
+    ).toThrow('SEPAY_BANK_WEBHOOK_SECRET');
+    expect(() =>
+      validateProduction(
+        new ConfigService({
+          ...values,
+          SEPAY_BANK_WEBHOOK_SECRET: values.SEPAY_IPN_SECRET,
+        }),
+      ),
+    ).toThrow('distinct SEPAY_BANK_WEBHOOK_SECRET');
+    const bankWebhookSecret = 'synthetic-bank-webhook-production-shape';
+    for (const enabled of ['true', 'false']) {
+      expect(() =>
+        validateProduction(
+          new ConfigService({
+            ...values,
+            SEPAY_BANK_QR_ENABLED: enabled,
+            SEPAY_BANK_WEBHOOK_SECRET: bankWebhookSecret,
+          }),
+        ),
+      ).not.toThrow();
+    }
   });
 });
 
@@ -101,6 +130,47 @@ describe('Rate limit identity and lifecycle', () => {
         status: 429,
       });
       await expect(guard.canActivate(context(b))).resolves.toBe(true);
+    } finally {
+      store.onModuleDestroy();
+    }
+  });
+  it('keeps Bank Webhook limits separate from the Gateway IPN secret exemption', async () => {
+    const gatewaySecret = 'synthetic-gateway-signing-key';
+    const config = new ConfigService({
+      SEPAY_IPN_SECRET: gatewaySecret,
+      RATE_LIMIT_WEBHOOK_IP: 1,
+    });
+    const store = new RateLimitStore(config);
+    const guard = new RateLimitGuard(config, store, new JwtService());
+    const context = (path: string, secret: string) =>
+      ({
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'POST',
+            path,
+            ip: '127.0.0.1',
+            get: (name: string) =>
+              name === 'X-Secret-Key' ? secret : undefined,
+          }),
+          getResponse: () => ({ setHeader: vi.fn() }),
+        }),
+      }) as unknown as ExecutionContext;
+    const bank = context(
+      '/api/v1/webhooks/sepay/BANK-TRANSACTIONS/',
+      gatewaySecret,
+    );
+    const gateway = '/api/v1/webhooks/sepay/ipn';
+    try {
+      await expect(guard.canActivate(bank)).resolves.toBe(true);
+      await expect(guard.canActivate(bank)).rejects.toMatchObject({
+        status: 429,
+      });
+      await expect(guard.canActivate(context(gateway, 'wrong'))).resolves.toBe(
+        true,
+      );
+      await expect(
+        guard.canActivate(context(gateway, gatewaySecret)),
+      ).resolves.toBe(true);
     } finally {
       store.onModuleDestroy();
     }

@@ -20,7 +20,15 @@ const groups = [
   },
   {
     label: "Tài chính",
-    links: [{ href: "/transactions", label: "Giao dịch", icon: "chart" }],
+    links: [
+      { href: "/transactions", label: "Giao dịch", icon: "chart" },
+      {
+        href: "/bank-reconciliation",
+        label: "Đối soát Bank QR",
+        icon: "search",
+      },
+      { href: "/refunds", label: "Hoàn tiền", icon: "arrow" },
+    ],
   },
 ];
 const names: Record<string, string> = {
@@ -39,6 +47,8 @@ const names: Record<string, string> = {
   categories: "Danh mục",
   vouchers: "Voucher",
   transactions: "Giao dịch",
+  "bank-reconciliation": "Đối soát Bank QR",
+  refunds: "Hoàn tiền",
 };
 export function AdminConsoleShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();

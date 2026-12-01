@@ -114,6 +114,27 @@ enum PaymentAttemptStatus {
   EXPIRED
 }
 
+enum PaymentAttemptMethod {
+  HOSTED_CHECKOUT
+  BANK_QR
+}
+
+enum BankTransactionDirection {
+  IN
+  OUT
+}
+
+enum BankTransactionStatus {
+  RECEIVED
+  MATCHED
+  UNMATCHED
+  AMOUNT_MISMATCH
+  WRONG_DIRECTION
+  WRONG_ACCOUNT
+  LATE_PAYMENT
+  MANUAL_REVIEW
+}
+
 enum RefundStatus {
   PENDING
   SUCCEEDED
@@ -198,6 +219,10 @@ model User {
   actorAuditLogs                  AuditLog[]                 @relation("AuditActor")
   checkedInTickets                Ticket[]                   @relation("TicketCheckedInBy")
   bookingCancellations            BookingCancellation[]      @relation("BookingCancellationRequester")
+  approvedRefunds                 Refund[]                   @relation("RefundApprover")
+  executedRefunds                 Refund[]                   @relation("RefundExecutor")
+  approvedBankRefunds             BankRefund[]               @relation("BankRefundApprover")
+  executedBankRefunds             BankRefund[]               @relation("BankRefundExecutor")
 
   @@index([status])
   @@index([deletedAt])
@@ -701,10 +726,11 @@ model Payment {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  booking  Booking          @relation(fields: [bookingId], references: [id], onDelete: Restrict)
-  attempts PaymentAttempt[]
-  refunds  Refund[]
-  reconciliations PaymentReconciliation[]
+  booking                Booking                     @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  attempts               PaymentAttempt[]
+  refunds                Refund[]
+  reconciliations        PaymentReconciliation[]
+  appliedBankTransaction PaymentProviderTransaction?
 
   @@index([status])
   @@index([status, succeededAt])
@@ -719,12 +745,17 @@ model PaymentAttempt {
 
   provider PaymentProvider
   status   PaymentAttemptStatus @default(PENDING)
+  method   PaymentAttemptMethod @default(HOSTED_CHECKOUT)
 
   amount   BigInt @db.BigInt
   currency String @default("VND") @db.VarChar(3)
 
   merchantReference     String  @unique @map("merchant_reference") @db.VarChar(64)
   providerTransactionId String? @map("provider_transaction_id") @db.VarChar(128)
+
+  bankCode          String? @map("bank_code") @db.VarChar(32)
+  bankAccountNumber String? @map("bank_account_number") @db.VarChar(64)
+  bankAccountName   String? @map("bank_account_name") @db.VarChar(160)
 
   expiresAt   DateTime? @map("expires_at") @db.Timestamptz(3)
   succeededAt DateTime? @map("succeeded_at") @db.Timestamptz(3)
@@ -737,14 +768,69 @@ model PaymentAttempt {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  payment                 Payment                      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  bankTransactions        PaymentProviderTransaction[] @relation("MatchedBankTransactionAttempt")
+  appliedBankTransactions PaymentProviderTransaction[] @relation("AppliedBankTransactionAttempt")
 
   @@unique([provider, providerTransactionId])
+  @@unique([id, paymentId], map: "payment_attempts_id_payment_id_key")
   @@index([paymentId, createdAt])
   @@index([paymentId, status])
+  @@index([paymentId, method, status, expiresAt], map: "payment_attempts_payment_method_status_expiry_idx")
   @@index([provider, status])
   @@index([expiresAt])
   @@map("payment_attempts")
+}
+
+model PaymentProviderTransaction {
+  id String @id @default(uuid()) @db.Uuid
+
+  provider              PaymentProvider
+  providerTransactionId String                   @map("provider_transaction_id") @db.VarChar(128)
+  direction             BankTransactionDirection
+  bankCode              String                   @map("bank_code") @db.VarChar(32)
+  accountNumber         String                   @map("account_number") @db.VarChar(64)
+  subAccount            String?                  @map("sub_account") @db.VarChar(64)
+  amount                BigInt                   @db.BigInt
+  currency              String                   @default("VND") @db.VarChar(3)
+  bankReference         String?                  @map("bank_reference") @db.VarChar(128)
+  paymentCode           String?                  @map("payment_code") @db.VarChar(64)
+  transferContent       String?                  @map("transfer_content") @db.VarChar(1000)
+  redactedPayload       Json?                    @map("redacted_payload")
+  deliveryFingerprint   String?                  @map("delivery_fingerprint") @db.VarChar(64)
+
+  transactedAt DateTime  @map("transacted_at") @db.Timestamptz(3)
+  receivedAt   DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt  DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  status           BankTransactionStatus @default(RECEIVED)
+  matchingReason   String?               @map("matching_reason") @db.VarChar(64)
+  matchedAttemptId String?               @map("matched_attempt_id") @db.Uuid
+  appliedPaymentId String?               @unique @map("applied_payment_id") @db.Uuid
+
+  matchedAttempt PaymentAttempt?                     @relation("MatchedBankTransactionAttempt", fields: [matchedAttemptId], references: [id], onDelete: Restrict)
+  appliedAttempt PaymentAttempt?                     @relation("AppliedBankTransactionAttempt", fields: [matchedAttemptId, appliedPaymentId], references: [id, paymentId], onDelete: Restrict, map: "payment_provider_transactions_application_attempt_fkey")
+  appliedPayment Payment?                            @relation(fields: [appliedPaymentId], references: [id], onDelete: Restrict)
+  conflicts      PaymentProviderTransactionConflict[]
+  bankRefunds    BankRefund[]
+
+  @@unique([provider, providerTransactionId], map: "payment_provider_transactions_provider_id_key")
+  @@index([status, receivedAt])
+  @@index([bankCode, accountNumber, transactedAt], map: "payment_provider_transactions_account_time_idx")
+  @@index([matchedAttemptId])
+  @@map("payment_provider_transactions")
+}
+
+model PaymentProviderTransactionConflict {
+  bankTransactionId    String   @map("bank_transaction_id") @db.Uuid
+  deliveryFingerprint String   @map("delivery_fingerprint") @db.VarChar(64)
+  receivedAt           DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+  facts                Json
+
+  bankTransaction PaymentProviderTransaction @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict, map: "payment_provider_transaction_conflicts_bank_transaction_id_fkey")
+
+  @@id([bankTransactionId, deliveryFingerprint])
+  @@map("payment_provider_transaction_conflicts")
 }
 
 // Immutable authenticated incoming exception facts. resolvedAt IS NULL means pending review.
@@ -787,16 +873,56 @@ model Refund {
   succeededAt DateTime? @map("succeeded_at") @db.Timestamptz(3)
   cancelledAt DateTime? @map("cancelled_at") @db.Timestamptz(3)
 
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(3)
+  approvedByUserId  String?   @map("approved_by_user_id") @db.Uuid
+  executedByUserId  String?   @map("executed_by_user_id") @db.Uuid
+  transferReference String?   @map("transfer_reference") @db.VarChar(128)
+  evidenceNote      String?   @map("evidence_note") @db.VarChar(500)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   payment             Payment              @relation(fields: [paymentId], references: [id], onDelete: Restrict)
   bookingCancellation BookingCancellation?
+  approvedBy          User?                @relation("RefundApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  executedBy          User?                @relation("RefundExecutor", fields: [executedByUserId], references: [id], onDelete: Restrict)
 
   @@index([paymentId])
   @@index([paymentId, status])
   @@index([status])
+  @@index([status, requestedAt])
   @@map("refunds")
+}
+
+model BankRefund {
+  id                String       @id @default(uuid()) @db.Uuid
+  bankTransactionId String       @map("bank_transaction_id") @db.Uuid
+  idempotencyKey    String       @unique @map("idempotency_key") @db.VarChar(128)
+  status            RefundStatus @default(PENDING)
+  kind              RefundKind
+  reason            RefundReason @default(MANUAL_ADJUSTMENT)
+  reasonNote        String?      @map("reason_note") @db.VarChar(500)
+  amount            BigInt       @db.BigInt
+  currency          String       @default("VND") @db.VarChar(3)
+
+  requestedAt       DateTime  @default(now()) @map("requested_at") @db.Timestamptz(3)
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(3)
+  approvedByUserId  String?   @map("approved_by_user_id") @db.Uuid
+  succeededAt       DateTime? @map("succeeded_at") @db.Timestamptz(3)
+  executedByUserId  String?   @map("executed_by_user_id") @db.Uuid
+  transferReference String?   @map("transfer_reference") @db.VarChar(128)
+  evidenceNote      String?   @map("evidence_note") @db.VarChar(500)
+  cancelledAt       DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  bankTransaction PaymentProviderTransaction @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict)
+  approvedBy      User?                      @relation("BankRefundApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  executedBy      User?                      @relation("BankRefundExecutor", fields: [executedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([bankTransactionId, status])
+  @@index([status, requestedAt])
+  @@map("bank_refunds")
 }
 
 model BookingCancellation {

@@ -5,6 +5,7 @@ import {
   ExceptionFilter,
   HttpException,
   INestApplication,
+  UnsupportedMediaTypeException,
   ValidationPipe,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -12,6 +13,7 @@ import { JwtService } from '@nestjs/jwt';
 import cookieParser from 'cookie-parser';
 import {
   json,
+  raw,
   urlencoded,
   type Request,
   type Response,
@@ -21,6 +23,7 @@ import helmet from 'helmet';
 import { requestContext, uuid } from '../observability/context.js';
 import { logger, safeErrorName } from '../observability/logger.js';
 import { captureUnexpected } from '../observability/sentry.js';
+import { isSepayBankWebhookPath } from '../payments/sepay-bank-webhook-auth.guard.js';
 import {
   origins,
   trustedProxies,
@@ -158,13 +161,35 @@ export function configureHttp(app: INestApplication, useJsonLogger = true) {
   });
   const ordinary = json({ limit: '256kb' });
   const webhook = json({ limit: '64kb' });
-  app.use((request: Request, response: Response, next: NextFunction) =>
-    (request.path === '/api/v1/webhooks/sepay/ipn' ? webhook : ordinary)(
+  const bankWebhookBody = raw({
+    type: 'application/json',
+    limit: '64kb',
+    inflate: false,
+  });
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    if (request.method === 'POST' && isSepayBankWebhookPath(request.path)) {
+      const mediaType = request
+        .get('Content-Type')
+        ?.split(';')[0]
+        ?.trim()
+        .toLowerCase();
+      const encoding = request.get('Content-Encoding')?.trim().toLowerCase();
+      if (
+        mediaType !== 'application/json' ||
+        (encoding && encoding !== 'identity')
+      ) {
+        return next(
+          new UnsupportedMediaTypeException('Uncompressed JSON is required.'),
+        );
+      }
+      return bankWebhookBody(request, response, next);
+    }
+    return (request.path === '/api/v1/webhooks/sepay/ipn' ? webhook : ordinary)(
       request,
       response,
       next,
-    ),
-  );
+    );
+  });
   app.use(urlencoded({ extended: false, limit: '64kb' }));
   app.useGlobalPipes(
     new ValidationPipe({

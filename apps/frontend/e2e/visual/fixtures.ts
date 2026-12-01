@@ -1,4 +1,9 @@
 import type { Page } from "@playwright/test";
+import type {
+  AdminRefund,
+  BankTransactionDetail,
+} from "@gobook/api-client/bank-reconciliation";
+import type { CustomerBooking } from "@gobook/api-client";
 
 // Synthetic contracts for visual/a11y tests only. Financial integration tests use
 // the real Nest application and an isolated PostgreSQL database instead.
@@ -11,6 +16,9 @@ export const ids = {
   category: "66666666-6666-4666-8666-666666666666",
   user: "77777777-7777-4777-8777-777777777777",
   application: "88888888-8888-4888-8888-888888888888",
+  bankTransaction: "99999999-9999-4999-8999-999999999999",
+  refund: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  approvedRefund: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 };
 const date = "2099-10-26T03:00:00.000Z",
   end = "2099-10-26T05:00:00.000Z";
@@ -134,6 +142,52 @@ export const ticketList = {
     },
   })),
 };
+const serverTime = "2099-10-25T12:00:00.000Z";
+const heldBooking: CustomerBooking = {
+  id: hold.id,
+  bookingCode: hold.bookingCode,
+  bookingStatus: "PENDING_PAYMENT",
+  displayStatus: "WAITING_PAYMENT",
+  createdAt: serverTime,
+  expiresAt: hold.expiresAt,
+  confirmedAt: null,
+  serverTime,
+  subtotalAmount: hold.subtotalAmount,
+  voucherDiscountAmount: hold.voucherDiscountAmount,
+  totalAmount: hold.totalAmount,
+  currency: hold.currency,
+  canInitiatePayment: true,
+  ticketCount: 0,
+  items: hold.items.map((item) => ({
+    id: item.id,
+    serviceId: item.serviceId,
+    serviceTitle: item.serviceTitle,
+    slotStartAt: item.startAt,
+    slotEndAt: item.endAt,
+    quantity: item.quantity,
+    unitPriceAmount: item.unitPriceAmount,
+    subtotalAmount: item.subtotalAmount,
+    voucherDiscountAmount: item.voucherDiscountAmount,
+  })),
+  paymentSummary: null,
+  refunds: [],
+};
+const confirmedBooking: CustomerBooking = {
+  ...heldBooking,
+  bookingStatus: "CONFIRMED",
+  displayStatus: "CONFIRMED",
+  confirmedAt: serverTime,
+  canInitiatePayment: false,
+  ticketCount: ticketList.tickets.length,
+  paymentSummary: {
+    paymentId: ids.payment,
+    status: "SUCCEEDED",
+    amount: hold.totalAmount,
+    currency: hold.currency,
+    attemptStatus: "SUCCEEDED",
+    merchantReference: "VISUAL-REFERENCE",
+  },
+};
 export const application = {
   id: ids.application,
   applicationId: ids.application,
@@ -246,6 +300,67 @@ export const vendorBooking = {
     },
   ],
 };
+export const bankTransaction: BankTransactionDetail = {
+  id: ids.bankTransaction,
+  provider: "SEPAY",
+  providerTransactionId: "9007199254740993",
+  direction: "IN",
+  bankCode: "TPBank",
+  accountNumberMasked: "••••0123",
+  subAccountMasked: null,
+  amount: "250000",
+  currency: "VND",
+  bankReference: "VISUAL-BANK-001",
+  paymentCode: null,
+  status: "UNMATCHED",
+  matchingReason: "REFERENCE_MISSING",
+  matchedAttemptId: null,
+  appliedPaymentId: null,
+  transactedAt: "2026-10-25T03:00:00.000Z",
+  receivedAt: "2026-10-25T03:00:02.000Z",
+  processedAt: "2026-10-25T03:00:03.000Z",
+  conflictCount: 0,
+  resolvedAt: null,
+  canMatch: true,
+  canResolve: true,
+  transferReferences: [],
+  conflicts: [],
+  audit: [],
+  refunds: [],
+};
+export const refund: AdminRefund = {
+  id: ids.refund,
+  source: "PAYMENT",
+  paymentId: ids.payment,
+  bankTransactionId: null,
+  status: "PENDING",
+  kind: "PARTIAL",
+  reason: "BOOKING_CANCELLATION",
+  reasonNote: "Hoàn tiền theo chính sách hủy đã lưu.",
+  amount: "100000",
+  currency: "VND",
+  requestedAt: "2026-10-25T03:10:00.000Z",
+  approvedAt: null,
+  approvedByUserId: null,
+  succeededAt: null,
+  executedByUserId: null,
+  transferReference: null,
+  evidenceNote: null,
+  cancelledAt: null,
+};
+export const approvedRefund: AdminRefund = {
+  ...refund,
+  id: ids.approvedRefund,
+  source: "BANK_TRANSACTION",
+  paymentId: null,
+  bankTransactionId: ids.bankTransaction,
+  kind: "FULL",
+  reason: "MANUAL_ADJUSTMENT",
+  reasonNote: "Hoàn khoản thu chưa khớp sau khi đã đối soát.",
+  amount: bankTransaction.amount,
+  approvedAt: "2026-10-25T03:15:00.000Z",
+  approvedByUserId: ids.user,
+};
 const paged = (items: unknown[]) => ({
   items,
   page: 1,
@@ -256,6 +371,18 @@ const paged = (items: unknown[]) => ({
 export async function installVisualFixtures(page: Page) {
   await page.addInitScript(
     ({ hold, user }) => {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: () =>
+            Promise.reject(
+              new DOMException(
+                "Synthetic camera permission denied",
+                "NotAllowedError",
+              ),
+            ),
+        },
+      });
       // Navigation hint only; never a real authentication token.
       sessionStorage.setItem(
         "gobook.accessToken",
@@ -286,6 +413,22 @@ export async function installVisualFixtures(page: Page) {
     let json: unknown;
     if (path === "/auth/me")
       json = { ...owner, roles: ["CUSTOMER", "VENDOR", "ADMIN"] };
+    else if (path === "/admin/bank-transactions")
+      json = {
+        data: [bankTransaction],
+        total: 1,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      };
+    else if (path === `/admin/bank-transactions/${ids.bankTransaction}`)
+      json = bankTransaction;
+    else if (path === "/admin/refunds") {
+      const source = new URL(route.request().url()).searchParams.get("source");
+      json = paged([source === "BANK_TRANSACTION" ? approvedRefund : refund]);
+    } else if (path === `/admin/refunds/${ids.refund}`) json = refund;
+    else if (path === `/admin/refunds/${ids.approvedRefund}`)
+      json = approvedRefund;
     else if (path === `/vendor/services/${ids.service}/slots/${ids.slot}`)
       json = slot;
     else if (path === "/admin/vouchers/voucher-visual")
@@ -331,6 +474,15 @@ export async function installVisualFixtures(page: Page) {
         reviewCount: 1,
         pagination: { page: 1, totalPages: 1 },
       };
+    else if (path === "/bookings/me")
+      json = { ...paged([confirmedBooking]), limit: 10, serverTime };
+    else if (path === `/bookings/${ids.booking}`)
+      json =
+        new URL(page.url()).pathname === "/bookings/checkout"
+          ? heldBooking
+          : confirmedBooking;
+    else if (path === "/payments/sepay/bank-qr")
+      return route.fulfill({ status: 409, json: { code: "BANK_QR_DISABLED" } });
     else if (path === `/bookings/${ids.booking}/tickets`) json = ticketList;
     else if (path.endsWith("/review/eligibility"))
       json = {
@@ -521,10 +673,10 @@ const legacyRoutes = [
     `/payment/result?paymentId=${ids.payment}`,
     "Thanh toán thành công",
   ],
-  ["bookings", "/bookings", "Đặt chỗ & vé của bạn"],
+  ["bookings", "/bookings", "Đơn đặt chỗ của tôi"],
   ["tickets", `/bookings/${ids.booking}`, "Vé điện tử của bạn"],
   ["vendor-profile", "/vendor/profile", "Hồ sơ Vendor"],
-  ["vendor-application", "/vendor/application", "Đăng ký Vendor"],
+  ["vendor-application", "/vendor/application", "Trở thành đối tác GoBookNow"],
   ["vendor-dashboard", "/vendor/dashboard", "Tổng quan kinh doanh"],
   ["vendor-bookings", "/vendor/bookings", "Quản lý Booking"],
   ["vendor-booking", `/vendor/bookings/${ids.booking}`, "GBK-VISUAL"],
@@ -570,7 +722,7 @@ export const routes: ReadonlyArray<readonly [string, string, string]> = [
     portalPath("/admin/trang-khong-ton-tai"),
     "Không tìm thấy trang",
   ],
-  ["vendor-login", portalPath("/vendor/login"), "Đăng nhập GoBookNow Vendor"],
+  ["vendor-login", portalPath("/vendor/login"), "Chào mừng đối tác"],
   [
     "vendor-onboarding-status",
     portalPath("/vendor/onboarding/status"),
@@ -592,6 +744,27 @@ export const routes: ReadonlyArray<readonly [string, string, string]> = [
     "Chỉnh sửa lịch",
   ],
   ["admin-login", portalPath("/admin/login"), "Đăng nhập GoBookNow Admin"],
+  [
+    "admin-bank-reconciliation",
+    portalPath("/admin/bank-reconciliation"),
+    "Đối soát Bank QR",
+  ],
+  [
+    "admin-bank-transaction",
+    portalPath(`/admin/bank-reconciliation/${ids.bankTransaction}`),
+    "Chi tiết giao dịch ngân hàng",
+  ],
+  ["admin-refunds", portalPath("/admin/refunds"), "Hoàn tiền"],
+  [
+    "admin-refund-detail",
+    portalPath(`/admin/refunds/${ids.refund}?source=PAYMENT`),
+    "Chi tiết hoàn tiền",
+  ],
+  [
+    "admin-refund-approved",
+    portalPath(`/admin/refunds/${ids.approvedRefund}?source=BANK_TRANSACTION`),
+    "Chi tiết hoàn tiền",
+  ],
   [
     "admin-application-detail",
     portalPath(`/admin/vendor-applications/${ids.application}`),

@@ -1,6 +1,8 @@
 import type { HttpException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -8,6 +10,7 @@ import {
 } from '../generated/prisma/client.js';
 import type { PrismaService } from '../database/prisma/prisma.service.js';
 import type { PaymentCheckoutProvider } from './providers/payment-checkout-provider.js';
+import { SepayBankQrProvider } from './providers/sepay/sepay-bank-qr.provider.js';
 import { PaymentsService } from './payments.service.js';
 
 const NOW = new Date('2026-09-27T10:00:00.000Z');
@@ -80,6 +83,7 @@ function makeAttempt(
   return {
     id: overrides.id ?? 'attempt-1',
     provider: PaymentProvider.SEPAY,
+    method: PaymentAttemptMethod.HOSTED_CHECKOUT,
     status: PaymentAttemptStatus.PENDING,
     amount: overrides.amount ?? 300_000n,
     currency: overrides.currency ?? 'VND',
@@ -134,7 +138,13 @@ function setup(
     createCheckout,
   };
   return {
-    service: new PaymentsService(prisma, checkoutProvider),
+    service: new PaymentsService(
+      prisma,
+      checkoutProvider,
+      new SepayBankQrProvider(
+        new ConfigService({ SEPAY_BANK_QR_ENABLED: 'false' }),
+      ),
+    ),
     transaction,
     checkoutProvider,
     createCheckout,
@@ -392,12 +402,15 @@ describe('PaymentsService', () => {
     expect(transaction.paymentAttempt).not.toHaveProperty('update');
   });
 
-  it('checks and locks the Booking before reading database NOW()', async () => {
+  it('locks the Booking before reading the database wall clock', async () => {
     const { service, transaction } = setup();
     await service.initiateSepay(CUSTOMER_ID, BOOKING_ID);
     expect(transaction.$queryRaw).toHaveBeenCalledTimes(2);
     expect(transaction.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       transaction.$queryRaw.mock.invocationCallOrder[1]!,
+    );
+    expect(transaction.$queryRaw.mock.calls[1]?.[0]).toEqual(
+      expect.arrayContaining([expect.stringContaining('clock_timestamp()')]),
     );
   });
 });

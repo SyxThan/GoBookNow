@@ -203,6 +203,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  playwright-core@1.63.0: 9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7
+
 importers:
 
   .:
@@ -246,7 +249,7 @@ importers:
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.0
-        version: 4.14.0(playwright-core@1.63.0)
+        version: 4.14.0(playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7))
       '@playwright/test':
         specifier: ^1.51.1
         version: 1.63.0
@@ -467,7 +470,7 @@ importers:
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.0
-        version: 4.14.0(playwright-core@1.63.0)
+        version: 4.14.0(playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7))
       '@playwright/test':
         specifier: ^1.51.1
         version: 1.63.0
@@ -546,7 +549,7 @@ importers:
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.0
-        version: 4.14.0(playwright-core@1.63.0)
+        version: 4.14.0(playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7))
       '@playwright/test':
         specifier: ^1.51.1
         version: 1.63.0
@@ -6330,10 +6333,10 @@ snapshots:
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.5.3
 
-  '@axe-core/playwright@4.14.0(playwright-core@1.63.0)':
+  '@axe-core/playwright@4.14.0(playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7))':
     dependencies:
       axe-core: 4.14.0
-      playwright-core: 1.63.0
+      playwright-core: 1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7)
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -10769,11 +10772,11 @@ snapshots:
       exsolve: 1.1.1
       pathe: 2.0.3
 
-  playwright-core@1.63.0: {}
+  playwright-core@1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7): {}
 
   playwright@1.63.0:
     dependencies:
-      playwright-core: 1.63.0
+      playwright-core: 1.63.0(patch_hash=9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7)
 
   pluralize@8.0.0: {}
 

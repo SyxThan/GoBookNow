@@ -3,6 +3,7 @@ import type { PrismaService } from '../database/prisma/prisma.service.js';
 import type { RefundService } from '../refunds/refund.service.js';
 import {
   BookingStatus,
+  PaymentAttemptMethod,
   PaymentAttemptStatus,
   PaymentProvider,
   PaymentStatus,
@@ -29,6 +30,7 @@ type TestState = {
     id: string;
     paymentId: string;
     provider: PaymentProvider;
+    method: PaymentAttemptMethod;
     status: PaymentAttemptStatus;
     amount: bigint;
     currency: string;
@@ -43,6 +45,7 @@ type TestState = {
     amount: bigint;
     currency: string;
     succeededAt: Date | null;
+    appliedBankTransaction: { id: string } | null;
     booking: {
       id: string;
       status: BookingStatus;
@@ -61,8 +64,10 @@ type TestState = {
 };
 
 type SetupOptions = Partial<{
+  attemptMethod: PaymentAttemptMethod;
   attemptStatus: PaymentAttemptStatus;
   paymentStatus: PaymentStatus;
+  appliedBankTransaction: boolean;
   bookingStatus: BookingStatus;
   providerTransactionId: string | null;
   bookingExpiresAt: Date | null;
@@ -97,6 +102,7 @@ function setup(options: SetupOptions = {}) {
       id: 'attempt-1',
       paymentId: 'payment-1',
       provider: PaymentProvider.SEPAY,
+      method: options.attemptMethod ?? PaymentAttemptMethod.HOSTED_CHECKOUT,
       status: options.attemptStatus ?? PaymentAttemptStatus.PENDING,
       amount: 250_000n,
       currency: 'VND',
@@ -124,6 +130,9 @@ function setup(options: SetupOptions = {}) {
         options.paymentStatus === PaymentStatus.SUCCEEDED
           ? initialConfirmedAt
           : null,
+      appliedBankTransaction: options.appliedBankTransaction
+        ? { id: 'bank-transaction' }
+        : null,
       booking: {
         id: 'booking-1',
         status: bookingStatus,
@@ -219,13 +228,14 @@ function setup(options: SetupOptions = {}) {
         return Promise.resolve([{ id: state.payment.booking.id }]);
       if (rawCall === 2) return Promise.resolve([{ id: state.payment.id }]);
       if (rawCall === 3) return Promise.resolve([{ id: state.attempt.id }]);
-      if (rawCall === 4) {
+      if (rawCall === 6) {
         return Promise.resolve(
           state.payment.booking.items.flatMap(({ reservation }) =>
             reservation ? [{ id: reservation.id }] : [],
           ),
         );
       }
+      if (rawCall <= 7) return Promise.resolve([]);
       return Promise.resolve([{ now: NOW }]);
     }),
     paymentAttempt,
@@ -250,10 +260,12 @@ function setup(options: SetupOptions = {}) {
     }),
   } as unknown as PrismaService;
 
+  const createRefundObligation = vi.fn().mockResolvedValue({});
   return {
     service: new PaymentSettlementService(prisma, {
-      createRefundObligation: vi.fn().mockResolvedValue({}),
+      createRefundObligation,
     } as unknown as RefundService),
+    createRefundObligation,
     state,
     transaction,
   };
@@ -342,6 +354,59 @@ describe('PaymentSettlementService', () => {
     );
   });
 
+  it('reconciles a second Gateway capture that matched before the first committed', async () => {
+    const { service, state, transaction, createRefundObligation } = setup({
+      paymentStatus: PaymentStatus.SUCCEEDED,
+      bookingStatus: BookingStatus.CONFIRMED,
+      reservationStatuses: [ReservationStatus.CONFIRMED],
+    });
+
+    await expect(service.settle(input())).resolves.toMatchObject({
+      outcome: 'RECONCILIATION_REQUIRED',
+      reason: 'PAYMENT_ALREADY_ALLOCATED',
+    });
+    expect(transaction.paymentReconciliation.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paymentId: 'payment-1',
+          providerTransactionId: 'TX1',
+          reason: 'PAYMENT_ALREADY_ALLOCATED',
+        }),
+      }),
+    );
+    expect(state.attempt.status).toBe(PaymentAttemptStatus.PENDING);
+    expect(state.attempt.providerTransactionId).toBeNull();
+    expect(transaction.paymentAttempt.updateMany).not.toHaveBeenCalled();
+    expect(transaction.payment.updateMany).not.toHaveBeenCalled();
+    expect(transaction.booking.updateMany).not.toHaveBeenCalled();
+    expect(transaction.reservation.updateMany).not.toHaveBeenCalled();
+    expect(createRefundObligation).not.toHaveBeenCalled();
+  });
+
+  it('preserves the Bank transaction allocation before considering a late Gateway capture', async () => {
+    const { service, state, transaction, createRefundObligation } = setup({
+      paymentStatus: PaymentStatus.SUCCEEDED,
+      appliedBankTransaction: true,
+      bookingStatus: BookingStatus.EXPIRED,
+      bookingExpiresAt: PAST,
+      reservationStatuses: [ReservationStatus.EXPIRED],
+      reservationExpiresAt: PAST,
+    });
+
+    await expect(service.settle(input())).resolves.toMatchObject({
+      outcome: 'RECONCILIATION_REQUIRED',
+      reason: 'PAYMENT_ALREADY_ALLOCATED',
+    });
+    expect(state.attempt.status).toBe(PaymentAttemptStatus.PENDING);
+    expect(state.attempt.providerTransactionId).toBeNull();
+    expect(state.payment.appliedBankTransaction).toEqual({
+      id: 'bank-transaction',
+    });
+    expect(transaction.paymentAttempt.updateMany).not.toHaveBeenCalled();
+    expect(transaction.booking.updateMany).not.toHaveBeenCalled();
+    expect(createRefundObligation).not.toHaveBeenCalled();
+  });
+
   it('is idempotent and preserves confirmedAt on duplicate settlement', async () => {
     const { service, state, transaction } = setup();
 
@@ -366,7 +431,7 @@ describe('PaymentSettlementService', () => {
   });
 
   it('records a late payment but never resurrects an expired Booking', async () => {
-    const { service, state } = setup({
+    const { service, state, transaction, createRefundObligation } = setup({
       bookingStatus: BookingStatus.EXPIRED,
       reservationStatuses: [ReservationStatus.EXPIRED],
       bookingExpiresAt: PAST,
@@ -382,6 +447,15 @@ describe('PaymentSettlementService', () => {
     expect(state.payment.booking.status).toBe(BookingStatus.EXPIRED);
     expect(state.payment.booking.items[0]?.reservation?.status).toBe(
       ReservationStatus.EXPIRED,
+    );
+    expect(createRefundObligation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentId: 'payment-1',
+        amount: 250_000n,
+        reason: 'SYSTEM_CORRECTION',
+        idempotencyKey: 'late-payment:attempt-1',
+      }),
+      transaction,
     );
   });
 
@@ -502,6 +576,31 @@ describe('PaymentSettlementService', () => {
     expect(state.payment.status).toBe(PaymentStatus.PENDING);
     expect(state.payment.booking.status).toBe(BookingStatus.PENDING_PAYMENT);
   });
+
+  it.each([250_000n, 300_000n])(
+    'rejects Bank QR under the settlement lock with Gateway amount %s',
+    async (amount) => {
+      const { service, state, transaction, createRefundObligation } = setup({
+        attemptMethod: PaymentAttemptMethod.BANK_QR,
+        bookingExpiresAt: PAST,
+      });
+
+      await expect(service.settle({ ...input(), amount })).resolves.toEqual({
+        outcome: 'ATTEMPT_METHOD_MISMATCH',
+      });
+      expect(
+        transaction.paymentReconciliation.createMany,
+      ).not.toHaveBeenCalled();
+      expect(createRefundObligation).not.toHaveBeenCalled();
+      expect(state.attempt.status).toBe(PaymentAttemptStatus.PENDING);
+      expect(state.attempt.providerTransactionId).toBeNull();
+      expect(state.payment.status).toBe(PaymentStatus.PENDING);
+      expect(state.payment.booking.status).toBe(BookingStatus.PENDING_PAYMENT);
+      expect(state.payment.booking.items[0]?.reservation?.status).toBe(
+        ReservationStatus.HELD,
+      );
+    },
+  );
 
   it('rolls back every state if the Reservation update count is incomplete', async () => {
     const { service, state } = setup({

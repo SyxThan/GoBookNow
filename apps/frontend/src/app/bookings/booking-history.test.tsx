@@ -2,12 +2,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api-client";
 import { BookingsHub } from "./bookings-hub";
 import { BookingTrackingPanel } from "./[bookingId]/booking-tracking-panel";
 
 const mocks = vi.hoisted(() => ({
   listMyBookings: vi.fn(),
   getMyBooking: vi.fn(),
+  getBankQrPayment: vi.fn(),
+  getPaymentResult: vi.fn(),
+  initiateBankQrPayment: vi.fn(),
   initiateSePayPayment: vi.fn(),
 }));
 vi.mock("@gobook/auth/use-session", () => ({
@@ -82,6 +86,12 @@ function renderWithQuery(ui: ReactNode) {
 describe("Customer booking history", () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset());
+    mocks.getBankQrPayment.mockRejectedValue(
+      new ApiError(404, "No attempt", "BANK_QR_ATTEMPT_NOT_FOUND"),
+    );
+    mocks.initiateBankQrPayment.mockRejectedValue(
+      new ApiError(409, "Disabled", "BANK_QR_DISABLED"),
+    );
   });
 
   it("loads the account history without any recent browser references", async () => {
@@ -156,10 +166,45 @@ describe("Customer booking history", () => {
       canInitiatePayment: false,
     });
     renderWithQuery(<BookingTrackingPanel bookingId="booking-a" />);
-    expect(await screen.findByRole("heading", { name: "Đã hết hạn" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Đã hết hạn" }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Thanh toán ngay" }),
     ).not.toBeInTheDocument();
     expect(mocks.initiateSePayPayment).not.toHaveBeenCalled();
+  });
+
+  it("retrieves a safe payment review hint when opening an expired booking", async () => {
+    mocks.getMyBooking.mockResolvedValue({
+      ...baseBooking,
+      bookingStatus: "EXPIRED",
+      displayStatus: "EXPIRED",
+      canInitiatePayment: false,
+      paymentSummary: {
+        paymentId: "payment-a",
+        status: "PENDING",
+        amount: "250000",
+        currency: "VND",
+        attemptStatus: "PENDING",
+        merchantReference: "GBQ0123456789ABCDEF0123",
+      },
+    });
+    mocks.getPaymentResult.mockResolvedValue({
+      id: "payment-a",
+      status: "PENDING",
+      bankQrReviewRequired: true,
+      booking: { id: "booking-a", status: "EXPIRED" },
+    });
+    renderWithQuery(<BookingTrackingPanel bookingId="booking-a" />);
+
+    expect(
+      await screen.findByText(/Cần hỗ trợ thanh toán/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "xem kết quả thanh toán" }),
+    ).toHaveAttribute("href", "/payment/result?paymentId=payment-a");
+    expect(mocks.initiateBankQrPayment).not.toHaveBeenCalled();
+    expect(mocks.getBankQrPayment).not.toHaveBeenCalled();
   });
 });

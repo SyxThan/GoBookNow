@@ -3,8 +3,10 @@ import {
   cancelBooking,
   createBookingHold,
   checkInVendorTicket,
+  getBankQrPayment,
   getBookingTickets,
   getTicketQr,
+  initiateBankQrPayment,
   initiateSePayPayment,
   logout,
   previewBookingCancellation,
@@ -232,6 +234,79 @@ describe("initiateSePayPayment", () => {
     expect(String(init.body)).not.toMatch(
       /amount|currency|customerId|merchantReference|status/,
     );
+  });
+});
+
+describe("Bank QR checkout API", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("initiates Bank QR using only bookingId without changing the returned snapshot", async () => {
+    const checkout = {
+      paymentId: "payment-a",
+      attemptId: "attempt-a",
+      method: "BANK_QR",
+      amount: "250000",
+      currency: "VND",
+      bankAccount: {
+        bankCode: "TPBank",
+        accountNumber: "000000001",
+        accountName: "SYNTHETIC FIXTURE",
+      },
+      transferContent: "GBQ00112233445566778899",
+      qrUrl: "https://vietqr.app/img",
+      expiresAt: "2026-10-03T09:10:00.000Z",
+      serverTime: "2026-10-03T09:00:00.000Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(checkout));
+    vi.stubGlobal("fetch", fetchMock);
+    const signal = new AbortController().signal;
+
+    await expect(
+      initiateBankQrPayment("booking-a", "access-token", vi.fn(), signal),
+    ).resolves.toEqual(checkout);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:3001/api/v1/payments/sepay/bank-qr");
+    expect(init).toMatchObject({ method: "POST", cache: "no-store", signal });
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer access-token",
+    );
+    expect(JSON.parse(String(init.body))).toEqual({ bookingId: "booking-a" });
+  });
+
+  it("reads an existing QR with a private abortable GET", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(Response.json({ attemptId: "attempt-a" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const signal = new AbortController().signal;
+
+    await getBankQrPayment("booking/a?b", "access-token", vi.fn(), signal);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "http://localhost:3001/api/v1/payments/sepay/bank-qr?bookingId=booking%2Fa%3Fb",
+    );
+    expect(init).toMatchObject({ method: "GET", cache: "no-store", signal });
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).get("Authorization")).toBe(
+      "Bearer access-token",
+    );
+  });
+
+  it("returns the backend feature flag code to the checkout caller", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json(
+        { code: "BANK_QR_DISABLED", message: "Bank QR is disabled." },
+        { status: 409 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      initiateBankQrPayment("booking-a", "access-token", vi.fn()),
+    ).rejects.toMatchObject({ status: 409, code: "BANK_QR_DISABLED" });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
 

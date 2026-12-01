@@ -97,6 +97,7 @@ export type PaymentResult = {
     status: "PENDING_PAYMENT" | "CONFIRMED" | "EXPIRED" | "CANCELLED";
   };
   expiresAt: string | null;
+  bankQrReviewRequired?: true;
 };
 
 export type CustomerBooking = {
@@ -209,6 +210,23 @@ export type SePayInitiationResponse = {
   method: "POST";
   formFields: Record<string, string>;
   expiresAt: string;
+};
+
+export type BankQrPaymentResponse = {
+  paymentId: string;
+  attemptId: string;
+  method: "BANK_QR";
+  amount: string;
+  currency: "VND";
+  bankAccount: {
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+  };
+  transferContent: string;
+  qrUrl: string;
+  expiresAt: string;
+  serverTime: string;
 };
 
 export type PublicServiceDetail = {
@@ -749,6 +767,39 @@ export function initiateSePayPayment(
   );
 }
 
+export function initiateBankQrPayment(
+  bookingId: string,
+  accessToken: string | null,
+  onToken: (token: string | null) => void,
+  signal?: AbortSignal,
+): Promise<BankQrPaymentResponse> {
+  return apiRequest<BankQrPaymentResponse>(
+    "/payments/sepay/bank-qr",
+    {
+      method: "POST",
+      body: JSON.stringify({ bookingId }),
+      cache: "no-store",
+      signal,
+    },
+    accessToken,
+    onToken,
+  );
+}
+
+export function getBankQrPayment(
+  bookingId: string,
+  accessToken: string | null,
+  onToken: (token: string | null) => void,
+  signal?: AbortSignal,
+): Promise<BankQrPaymentResponse> {
+  return apiRequest<BankQrPaymentResponse>(
+    `/payments/sepay/bank-qr?bookingId=${encodeURIComponent(bookingId)}`,
+    { method: "GET", cache: "no-store", signal },
+    accessToken,
+    onToken,
+  );
+}
+
 export async function apiDownload(
   path: string,
   accessToken: string | null,
@@ -784,7 +835,7 @@ export function getPaymentResult(
 ): Promise<PaymentResult> {
   return apiRequest<PaymentResult>(
     `/payments/${encodeURIComponent(paymentId)}`,
-    { method: "GET", signal },
+    { method: "GET", cache: "no-store", signal },
     accessToken,
     onToken,
   ).then((result) => {

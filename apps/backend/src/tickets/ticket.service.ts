@@ -27,8 +27,11 @@ type LockedRow = { id: string };
 export class TicketService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async issueTicketsForBooking(bookingId: string): Promise<Ticket[]> {
-    const result = await this.prisma.$transaction(async (transaction) => {
+  async issueTicketsForBooking(
+    bookingId: string,
+    existingTransaction?: Prisma.TransactionClient,
+  ): Promise<Ticket[]> {
+    const issue = async (transaction: Prisma.TransactionClient) => {
       await this.lockBooking(transaction, bookingId);
 
       const booking = await transaction.booking.findUnique({
@@ -107,7 +110,10 @@ export class TicketService {
       });
       this.assertExactTicketCounts(booking.items, tickets);
       return tickets;
-    });
+    };
+    if (existingTransaction) return issue(existingTransaction);
+
+    const result = await this.prisma.$transaction(issue);
     bindContext({ bookingId });
     logger.emit('info', 'ticket.issuance.completed', {
       bookingId,

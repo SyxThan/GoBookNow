@@ -108,6 +108,8 @@ describe('Vendor operations (e2e, PostgreSQL)', () => {
     now = new Date();
     vendorAUser = await user(RoleCode.VENDOR); vendorBUser = await user(RoleCode.VENDOR);
     customer = await user(RoleCode.CUSTOMER);
+    const refundOperatorId = await user(RoleCode.ADMIN);
+    const fixtureTransfer = { approvedAt: now, approvedByUserId: refundOperatorId, executedByUserId: refundOperatorId };
     vendorA = await vendor(vendorAUser); vendorB = await vendor(vendorBUser);
     const category = await prisma.category.create({ data: { code: `OPS_${run.toUpperCase()}`,
       name: 'Ops category', slug: `ops-category-${run}`, scope: CategoryScope.EVENT } });
@@ -120,7 +122,8 @@ describe('Vendor operations (e2e, PostgreSQL)', () => {
     paidBookingId = paid.id;
     await prisma.refund.createMany({ data: [
       { paymentId: paid.payment!.id, idempotencyKey: randomUUID(), status: 'SUCCEEDED', kind: 'PARTIAL',
-        reason: 'MANUAL_ADJUSTMENT', amount: 100_000n, currency: 'VND', succeededAt: now },
+        reason: 'MANUAL_ADJUSTMENT', amount: 100_000n, currency: 'VND', succeededAt: now,
+        ...fixtureTransfer, transferReference: `fixture-ops-partial-${run}` },
       { paymentId: paid.payment!.id, idempotencyKey: randomUUID(), status: 'PENDING', kind: 'PARTIAL',
         reason: 'MANUAL_ADJUSTMENT', amount: 50_000n, currency: 'VND' },
     ] });
@@ -129,7 +132,7 @@ describe('Vendor operations (e2e, PostgreSQL)', () => {
       status: BookingStatus.CANCELLED, gross: 100_000n, paid: true });
     await prisma.refund.create({ data: { paymentId: cancelled.payment!.id, idempotencyKey: randomUUID(),
       status: 'SUCCEEDED', kind: 'FULL', reason: 'BOOKING_CANCELLATION', amount: 100_000n,
-      currency: 'VND', succeededAt: now } });
+      currency: 'VND', succeededAt: now, ...fixtureTransfer, transferReference: `fixture-ops-full-${run}` } });
     await booking({ vendorId: vendorA, serviceId: serviceA,
       slotIds: [await slot(serviceA, new Date(now.getTime() - 86_400_000))],
       status: BookingStatus.EXPIRED, gross: 200_000n });
