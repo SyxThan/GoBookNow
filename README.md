@@ -120,11 +120,12 @@ Checkout, không tự bật Bank QR hoặc biến QR ngân hàng thành thanh to
 SEPAY_BANK_QR_ENABLED=true
 SEPAY_BANK_QR_ACCOUNT_NUMBER=<so-tai-khoan-TPBank-dung-moi-truong>
 SEPAY_BANK_QR_ACCOUNT_NAME=<ten-chu-tai-khoan>
-SEPAY_BANK_WEBHOOK_SECRET=<secret-rieng-cho-bank-webhook>
+SEPAY_BANK_WEBHOOK_SECRET=
 ```
 
-Thay các giá trị trong dấu `<...>` bằng cấu hình thực tế; không dùng khóa Gateway
-IPN thay cho Bank webhook secret. Không commit file `.env`.
+Thay các giá trị trong dấu `<...>` bằng cấu hình thực tế và điền Bank webhook
+secret riêng vào dòng đang để trống. Không dùng khóa Gateway IPN thay cho Bank
+webhook secret. Không commit file `.env`.
 
 Số tài khoản nhận phải là số tài khoản gốc SePay trả về trong `accountNumber`,
 không dùng alias số điện thoại dù ngân hàng cho phép chuyển tiền vào alias đó.
